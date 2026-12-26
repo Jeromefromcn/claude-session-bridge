@@ -1,0 +1,504 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, '..');
+const daemonMainPath = path.join(repoRoot, 'src', 'daemon', 'main.mjs');
+const wrapperPath = path.join(repoRoot, 'bin', 'csb-wrapper.sh');
+const fakeWorkerPath = path.join(__dirname, 'fixtures', 'fake-worker-cli.mjs');
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function makeTempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'csb-daemon-test-'));
+}
+
+function tryConnect(socketPath) {
+  return new Promise((resolve) => {
+    const socket = net.connect(socketPath);
+    socket.once('connect', () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once('error', () => resolve(false));
+  });
+}
+
+async function waitFor(predicate, timeoutMs = 5000, label = 'condition') {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return true;
+    await delay(25);
+  }
+  throw new Error(`timeout waiting for ${label}`);
+}
+
+async function startDaemon(t, extraEnv = {}) {
+  const dir = makeTempDir();
+  const socketPath = path.join(dir, 'daemon.sock');
+  const logPath = path.join(dir, 'daemon.log');
+  const proc = spawn(process.execPath, [daemonMainPath, '--socket', socketPath, '--log', logPath, '--no-web'], {
+    env: { ...process.env, ...extraEnv },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let spawnError = '';
+  proc.stderr.on('data', (chunk) => { spawnError += chunk.toString('utf8'); });
+  proc.on('error', (err) => { spawnError += err.message; });
+
+  t.after(async () => {
+    if (proc.exitCode === null) {
+      proc.kill('SIGTERM');
+      const exited = await Promise.race([
+        new Promise((resolve) => proc.once('exit', () => resolve(true))),
+        delay(2500).then(() => false),
+      ]);
+      if (!exited) proc.kill('SIGKILL');
+    }
+  });
+
+  await waitFor(async () => {
+    if (proc.exitCode !== null) throw new Error(`daemon exited early: ${spawnError}`);
+    return fs.existsSync(socketPath) && await tryConnect(socketPath);
+  }, 5000, `daemon socket ${socketPath}`);
+
+  const readLog = () => {
+    try { return fs.readFileSync(logPath, 'utf8'); } catch { return ''; }
+  };
+  return { dir, socketPath, logPath, proc, readLog };
+}
+
+function readState(stateFile) {
+  try {
+    return fs.readFileSync(stateFile, 'utf8')
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+  } catch {
+    return [];
+  }
+}
+
+class TestClient {
+  constructor({ socketPath, stateFile, args }) {
+    this.frames = [];
+    this.stderr = '';
+    this.waiters = [];
+    this.closed = false;
+    this.exitPromise = new Promise((resolve) => {
+      this.exitResolve = resolve;
+    });
+    this.proc = spawn('bash', [wrapperPath, fakeWorkerPath, ...args], {
+      env: {
+        ...process.env,
+        CSB_SOCKET: socketPath,
+        CSB_DAEMON_AUTOSTART: '0',
+        CSB_DIRENV_LOAD: path.join('/nonexistent', 'csb-direnv-load.sh'),
+        CSB_NODE: process.execPath,
+        FAKE_STATE_FILE: stateFile,
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stdoutBuffer = '';
+    this.proc.stdout.setEncoding('utf8');
+    this.proc.stdout.on('data', (chunk) => {
+      stdoutBuffer += chunk;
+      let newlineIndex;
+      while ((newlineIndex = stdoutBuffer.indexOf('\n')) >= 0) {
+        const line = stdoutBuffer.slice(0, newlineIndex);
+        stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
+        if (!line.trim()) continue;
+        let frame;
+        try { frame = JSON.parse(line); } catch { continue; }
+        this.frames.push(frame);
+        this.notifyWaiters();
+      }
+    });
+    this.proc.stderr.setEncoding('utf8');
+    this.proc.stderr.on('data', (chunk) => { this.stderr += chunk; });
+    this.proc.on('close', (code, signal) => {
+      this.closed = true;
+      this.exitResolve({ code, signal });
+      this.notifyWaiters();
+    });
+  }
+
+  notifyWaiters() {
+    for (const waiter of [...this.waiters]) {
+      const found = this.frames.find((frame) => waiter.predicate(frame));
+      if (found !== undefined) {
+        this.waiters.splice(this.waiters.indexOf(waiter), 1);
+        clearTimeout(waiter.timer);
+        waiter.resolve(found);
+      }
+    }
+  }
+
+  waitFor(predicate, timeoutMs = 5000, label = 'frame') {
+    const existing = this.frames.find(predicate);
+    if (existing) return Promise.resolve(existing);
+    return new Promise((resolve, reject) => {
+      const waiter = { predicate, resolve };
+      waiter.timer = setTimeout(() => {
+        const index = this.waiters.indexOf(waiter);
+        if (index >= 0) this.waiters.splice(index, 1);
+        const tail = this.frames.slice(-8).map((frame) => JSON.stringify(frame).slice(0, 200)).join('\n');
+        reject(new Error(`timeout waiting for ${label}\nframes:\n${tail}\nstderr:\n${this.stderr}`));
+      }, timeoutMs);
+      this.waiters.push(waiter);
+    });
+  }
+
+  send(frame) {
+    this.proc.stdin.write(`${JSON.stringify(frame)}\n`);
+  }
+
+  endInput() {
+    this.proc.stdin.end();
+  }
+
+  waitExit(timeoutMs = 5000) {
+    return Promise.race([
+      this.exitPromise,
+      delay(timeoutMs).then(() => { throw new Error(`client exit timeout; stderr: ${this.stderr}`); }),
+    ]);
+  }
+
+  kill() {
+    try { this.proc.kill('SIGTERM'); } catch { /* ignore */ }
+  }
+}
+
+function userFrame(text) {
+  return {
+    type: 'user',
+    session_id: '',
+    message: { role: 'user', content: [{ type: 'text', text }] },
+    parent_tool_use_id: null,
+  };
+}
+
+function initFrame(requestId) {
+  return {
+    type: 'control_request',
+    request_id: requestId,
+    request: {
+      subtype: 'initialize',
+      hooks: {},
+      sdkMcpServers: [],
+      supportedDialogKinds: [],
+      agentSdkVersion: '0.3.358',
+    },
+  };
+}
+
+async function initializeClient(client, requestId) {
+  client.send(initFrame(requestId));
+  const response = await client.waitFor(
+    (frame) => frame.type === 'control_response' && frame.response?.request_id === requestId,
+    5000,
+    `init response ${requestId}`,
+  );
+  assert.equal(response.response.subtype, 'success');
+  return response;
+}
+
+function isResult(frame, expectedText) {
+  return frame.type === 'result' && (expectedText === undefined || frame.result === expectedText);
+}
+
+test('new session streams, survives disconnect, and reattaches to the same worker', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  await initializeClient(c1, 'init-1');
+
+  c1.send(userFrame('say hello'));
+  const initEvt = await c1.waitFor((frame) => frame.type === 'system' && frame.subtype === 'init', 5000, 'system init');
+  assert.ok(initEvt.session_id);
+  const sessionId = initEvt.session_id;
+  await c1.waitFor((frame) => isResult(frame, 'echo:say hello'), 5000, 'initial result');
+
+  c1.send(userFrame('pid'));
+  const pidResult1 = await c1.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'pid result 1');
+  const pid1 = pidResult1.result.match(/pid=(\d+)/)[1];
+  assert.match(pidResult1.result, /count=2/);
+
+  c1.endInput();
+  const exit1 = await c1.waitExit();
+  assert.equal(exit1.code, 0);
+  await delay(150);
+
+  const c2 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--resume', sessionId] });
+  t.after(() => c2.kill());
+  await initializeClient(c2, 'init-2');
+  c2.send(userFrame('pid'));
+  const pidResult2 = await c2.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'pid result 2');
+  assert.equal(pidResult2.result.match(/pid=(\d+)/)[1], pid1);
+  assert.match(pidResult2.result, /count=3/);
+  c2.endInput();
+  await c2.waitExit();
+
+  const state = readState(stateFile);
+  const starts = state.filter((item) => item.event === 'start');
+  assert.equal(starts.length, 1, 'reattach must not spawn a second worker');
+  const log = daemon.readLog();
+  assert.equal((log.match(/worker_start /g) || []).length, 1);
+  assert.match(log, /reason=reattach/);
+  assert.doesNotMatch(log, /session_held_by_background/);
+});
+
+test('in-flight turn completes while no client is attached', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  await initializeClient(c1, 'init-1');
+  c1.send(userFrame('slow work'));
+  await c1.waitFor((frame) => frame.type === 'system' && frame.subtype === 'init', 5000, 'system init');
+  const sessionId = c1.frames.find((frame) => frame.type === 'system' && frame.subtype === 'init').session_id;
+  await c1.waitFor((frame) => frame.type === 'assistant' && frame.message?.content?.[0]?.text === 'slow-start', 5000, 'slow-start');
+
+  c1.endInput();
+  await c1.waitExit();
+  assert.ok(!readState(stateFile).some((item) => item.event === 'result' && item.text === 'slow-done'));
+
+  await waitFor(() => readState(stateFile).some((item) => item.event === 'result' && item.text === 'slow-done'), 3000, 'slow-done result');
+
+  const c2 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--resume', sessionId] });
+  t.after(() => c2.kill());
+  await initializeClient(c2, 'init-2');
+  c2.send(userFrame('pid'));
+  const pidResult = await c2.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'pid result');
+  const starts = readState(stateFile).filter((item) => item.event === 'start');
+  assert.equal(starts.length, 1);
+  assert.equal(pidResult.result.match(/pid=(\d+)/)[1], String(starts[0].pid));
+  c2.endInput();
+  await c2.waitExit();
+});
+
+test('first valid control response wins and resolution is broadcast to all clients', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  await initializeClient(c1, 'init-1');
+  c1.send(userFrame('perm please'));
+
+  const initEvt = await c1.waitFor((frame) => frame.type === 'system' && frame.subtype === 'init', 5000, 'system init');
+  const sessionId = initEvt.session_id;
+  const controlRequest = await c1.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'can_use_tool' && frame.request?.tool_name === 'Write',
+    5000,
+    'permission control request',
+  );
+  const requestId = controlRequest.request_id;
+
+  const c2 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--resume', sessionId] });
+  t.after(() => c2.kill());
+  await c2.waitFor((frame) => frame.type === 'control_request' && frame.request_id === requestId, 5000, 'replayed pending request');
+  await initializeClient(c2, 'init-2');
+
+  // Invalid response must be ignored and not forwarded to the worker.
+  c1.send({
+    type: 'control_response',
+    response: {
+      subtype: 'success',
+      request_id: requestId,
+      response: { behavior: 'bogus' },
+    },
+  });
+  await delay(100);
+  assert.equal(readState(stateFile).filter((item) => item.event === 'control_response' && item.requestId === requestId).length, 0);
+
+  const allowResponse = {
+    type: 'control_response',
+    response: {
+      subtype: 'success',
+      request_id: requestId,
+      response: {
+        behavior: 'allow',
+        updatedInput: controlRequest.request.input,
+        toolUseID: controlRequest.request.tool_use_id,
+      },
+    },
+  };
+  c1.send(allowResponse);
+  await c1.waitFor(
+    (frame) => frame.type === 'control_response' && frame.response?.request_id === requestId && frame.response?.response?.behavior === 'allow',
+    5000,
+    'resolution echo on c1',
+  );
+  await c2.waitFor(
+    (frame) => frame.type === 'control_response' && frame.response?.request_id === requestId && frame.response?.response?.behavior === 'allow',
+    5000,
+    'resolution echo on c2',
+  );
+
+  // Late response from the second client must be dropped.
+  c2.send({
+    type: 'control_response',
+    response: {
+      subtype: 'success',
+      request_id: requestId,
+      response: {
+        behavior: 'deny',
+        message: 'too late',
+      },
+    },
+  });
+  await delay(100);
+
+  const received = readState(stateFile).filter((item) => item.event === 'control_response' && item.requestId === requestId);
+  assert.equal(received.length, 1);
+  assert.equal(received[0].behavior, 'allow');
+
+  await c1.waitFor((frame) => isResult(frame, 'perm:allow'), 5000, 'c1 final result');
+  await c2.waitFor((frame) => isResult(frame, 'perm:allow'), 5000, 'c2 final result');
+
+  const log = daemon.readLog();
+  assert.match(log, /control_response_invalid/);
+  assert.match(log, /control_response_ignored/);
+
+  c1.endInput();
+  c2.endInput();
+  await Promise.all([c1.waitExit(), c2.waitExit()]);
+});
+
+test('AskUserQuestion and request_user_dialog answers are forwarded to the worker', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  await initializeClient(c1, 'init-1');
+
+  c1.send(userFrame('question please'));
+  const questionRequest = await c1.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'can_use_tool' && frame.request?.tool_name === 'AskUserQuestion',
+    5000,
+    'AskUserQuestion request',
+  );
+  const questions = questionRequest.request.input.questions;
+  c1.send({
+    type: 'control_response',
+    response: {
+      subtype: 'success',
+      request_id: questionRequest.request_id,
+      response: {
+        behavior: 'allow',
+        updatedInput: { ...questionRequest.request.input, answers: { 'Which?': 'Blue' } },
+        toolUseID: questionRequest.request.tool_use_id,
+      },
+    },
+  });
+  await c1.waitFor((frame) => isResult(frame, 'answers:{"Which?":"Blue"}'), 5000, 'AskUserQuestion result');
+  assert.equal(questions.length, 1);
+
+  c1.send(userFrame('dialog please'));
+  const dialogRequest = await c1.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'request_user_dialog',
+    5000,
+    'request_user_dialog request',
+  );
+  c1.send({
+    type: 'control_response',
+    response: {
+      subtype: 'success',
+      request_id: dialogRequest.request_id,
+      response: { accepted: true },
+    },
+  });
+  await c1.waitFor((frame) => isResult(frame, 'dialog:{"accepted":true}'), 5000, 'dialog result');
+
+  c1.endInput();
+  await c1.waitExit();
+});
+
+test('two independent sessions use separate workers', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  const c2 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => { c1.kill(); c2.kill(); });
+  await Promise.all([initializeClient(c1, 'init-1'), initializeClient(c2, 'init-2')]);
+
+  c1.send(userFrame('pid'));
+  c2.send(userFrame('pid'));
+  const [r1, r2] = await Promise.all([
+    c1.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'c1 pid'),
+    c2.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'c2 pid'),
+  ]);
+  const pid1 = r1.result.match(/pid=(\d+)/)[1];
+  const pid2 = r2.result.match(/pid=(\d+)/)[1];
+  assert.notEqual(pid1, pid2);
+  assert.equal(readState(stateFile).filter((item) => item.event === 'start').length, 2);
+
+  c1.endInput();
+  c2.endInput();
+  await Promise.all([c1.waitExit(), c2.waitExit()]);
+});
+
+test('resume after worker death starts a replacement worker with --resume', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  await initializeClient(c1, 'init-1');
+  c1.send(userFrame('pid'));
+  const initEvt = await c1.waitFor((frame) => frame.type === 'system' && frame.subtype === 'init', 5000, 'system init');
+  const sessionId = initEvt.session_id;
+  const first = await c1.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'first pid');
+  const firstPid = Number(first.result.match(/pid=(\d+)/)[1]);
+  c1.endInput();
+  await c1.waitExit();
+
+  process.kill(firstPid, 'SIGKILL');
+  await waitFor(() => daemon.readLog().includes('worker_exit'), 3000, 'worker exit');
+
+  const c2 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--resume', sessionId] });
+  t.after(() => c2.kill());
+  await initializeClient(c2, 'init-2');
+  c2.send(userFrame('pid'));
+  const second = await c2.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'second pid');
+  const secondPid = Number(second.result.match(/pid=(\d+)/)[1]);
+  assert.notEqual(secondPid, firstPid);
+  const state = readState(stateFile);
+  const starts = state.filter((item) => item.event === 'start');
+  assert.equal(starts.length, 2);
+  assert.ok(starts[1].args.includes('--resume'));
+  assert.ok(starts[1].args.includes(sessionId));
+  assert.match(daemon.readLog(), /reason=revive/);
+  c2.endInput();
+  await c2.waitExit();
+});

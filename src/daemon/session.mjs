@@ -1,0 +1,331 @@
+import { spawn } from 'node:child_process';
+import { PROTOCOL_VERSION, controlResponseMatches, parseCliArgs, parseJsonLine } from '../shared/protocol.mjs';
+
+const MAX_EVENTS = 10000;
+const MAX_PENDING = 2000;
+const MAX_STDERR_TAIL = 16384;
+
+export class Session {
+  constructor(daemon, options) {
+    this.daemon = daemon;
+    this.id = options.id;
+    this.realBinary = options.realBinary;
+    this.args = [...options.args];
+    this.cwd = options.cwd;
+    this.env = { ...options.env };
+    this.providerSessionId = options.providerSessionId || null;
+    this.createdAt = Date.now();
+    this.updatedAt = this.createdAt;
+    this.attachedAt = null;
+    this.initialized = false;
+    this.initRequestIds = new Set();
+    this.clients = new Map();
+    this.pending = new Map();
+    this.events = [];
+    this.eventSeq = 0;
+    this.worker = null;
+    this.workerPid = null;
+    this.workerStartedAt = null;
+    this.workerExit = null;
+    this.alive = false;
+    this.stdoutBuffer = '';
+    this.stderrTail = '';
+    this.resumeCount = 0;
+  }
+
+  listActivePending() {
+    return [...this.pending.values()].filter((pending) => !pending.resolved && !pending.canceled);
+  }
+
+  metadata() {
+    return {
+      id: this.id,
+      providerSessionId: this.providerSessionId,
+      cwd: this.cwd,
+      pid: this.workerPid,
+      alive: this.alive,
+      initialized: this.initialized,
+      attachedClients: this.clients.size,
+      pendingRequests: [...this.pending.values()].filter((item) => !item.resolved && !item.canceled).length,
+      createdAt: this.createdAt,
+    };
+  }
+
+  startWorker(spawnArgs = this.args) {
+    this.workerExit = null;
+    this.stdoutBuffer = '';
+    this.worker = spawn(this.realBinary, spawnArgs, {
+      cwd: this.cwd,
+      env: this.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    this.workerPid = this.worker.pid ?? null;
+    this.workerStartedAt = Date.now();
+    this.alive = true;
+    this.args = [...spawnArgs];
+    this.daemon.log(`worker_start session=${this.id} pid=${this.workerPid} cwd=${this.cwd}`);
+
+    this.worker.stdout.setEncoding('utf8');
+    this.worker.stdout.on('data', (chunk) => this.handleWorkerStdout(chunk));
+    this.worker.stdout.on('end', () => {
+      if (this.stdoutBuffer.trim()) {
+        const remainder = this.stdoutBuffer;
+        this.stdoutBuffer = '';
+        this.handleWorkerLine(remainder);
+      }
+    });
+
+    this.worker.stderr.setEncoding('utf8');
+    this.worker.stderr.on('data', (chunk) => {
+      this.stderrTail = (this.stderrTail + chunk).slice(-MAX_STDERR_TAIL);
+      this.broadcast({ type: 'stderr', data: chunk });
+    });
+
+    this.worker.on('error', (err) => {
+      this.daemon.log(`worker_error session=${this.id} message=${JSON.stringify(String(err.message))}`);
+      this.alive = false;
+      this.broadcast({ type: 'error', message: `failed to start worker: ${err.message}` });
+      this.broadcast({ type: 'worker_exit', code: 127, signal: null });
+    });
+
+    this.worker.on('close', (code, signal) => {
+      if (!this.alive && this.worker === null) return;
+      this.alive = false;
+      this.worker = null;
+      this.workerExit = { code, signal, at: Date.now() };
+      this.daemon.log(`worker_exit session=${this.id} code=${code} signal=${signal}`);
+      this.broadcast({ type: 'worker_exit', code, signal });
+    });
+
+    this.worker.stdin.on('error', (err) => {
+      if (err.code !== 'EPIPE') {
+        this.daemon.log(`worker_stdin_error session=${this.id} code=${err.code || ''}`);
+      }
+    });
+  }
+
+  reviveWithResume(resumeId) {
+    if (this.alive) return;
+    this.clients.clear();
+    this.pending.clear();
+    this.initialized = false;
+    this.initRequestIds.clear();
+    if (resumeId) this.providerSessionId = this.providerSessionId || resumeId;
+    const parsed = parseCliArgs(this.args);
+    let spawnArgs = this.args;
+    if (!parsed.resumeId && !parsed.continueConversation && this.providerSessionId) {
+      spawnArgs = [...this.args, '--resume', this.providerSessionId];
+    }
+    this.resumeCount += 1;
+    this.startWorker(spawnArgs);
+  }
+
+  attach(conn) {
+    if (!this.alive) {
+      this.send(conn, { type: 'error', message: 'session worker is not running' });
+      return false;
+    }
+    this.clients.set(conn.id, conn);
+    this.attachedAt = Date.now();
+    this.updatedAt = this.attachedAt;
+    this.send(conn, {
+      type: 'attach_ok',
+      sessionId: this.id,
+      providerSessionId: this.providerSessionId,
+      protocol: PROTOCOL_VERSION,
+    });
+    for (const pending of this.pending.values()) {
+      if (!pending.resolved && !pending.canceled) {
+        this.send(conn, { type: 'frame', frame: pending.raw });
+      }
+    }
+    this.daemon.log(`client_attach session=${this.id} client=${conn.id} clients=${this.clients.size}`);
+    return true;
+  }
+
+  detach(conn) {
+    if (!this.clients.delete(conn.id)) return;
+    this.daemon.log(`client_detach session=${this.id} client=${conn.id} clients=${this.clients.size}`);
+  }
+
+  send(conn, message) {
+    if (!conn?.socket || conn.socket.destroyed || !conn.socket.writable) return;
+    try {
+      conn.socket.write(`${JSON.stringify(message)}\n`);
+    } catch {
+      // Connection teardown races are expected during reconnects.
+    }
+  }
+
+  broadcast(message) {
+    const encoded = `${JSON.stringify(message)}\n`;
+    for (const conn of this.clients.values()) {
+      if (!conn.socket || conn.socket.destroyed || !conn.socket.writable) continue;
+      try {
+        conn.socket.write(encoded);
+      } catch {
+        // Ignore dead client sockets; close handler detaches them.
+      }
+    }
+  }
+
+  broadcastRawFrame(raw) {
+    this.broadcast({ type: 'frame', frame: raw });
+  }
+
+  recordEvent(dir, raw, frame) {
+    this.updatedAt = Date.now();
+    const event = {
+      seq: ++this.eventSeq,
+      ts: Date.now(),
+      dir,
+      raw,
+      ...(frame ? { type: frame.type, subtype: frame.subtype } : {}),
+    };
+    this.events.push(event);
+    if (this.events.length > MAX_EVENTS) {
+      this.events.splice(0, this.events.length - MAX_EVENTS);
+    }
+  }
+
+  handleWorkerStdout(chunk) {
+    this.stdoutBuffer += chunk;
+    let newlineIndex;
+    while ((newlineIndex = this.stdoutBuffer.indexOf('\n')) >= 0) {
+      const line = this.stdoutBuffer.slice(0, newlineIndex);
+      this.stdoutBuffer = this.stdoutBuffer.slice(newlineIndex + 1);
+      if (line.length === 0) continue;
+      this.handleWorkerLine(line);
+    }
+  }
+
+  handleWorkerLine(raw) {
+    const frame = parseJsonLine(raw);
+    this.recordEvent('out', raw, frame);
+
+    if (frame) {
+      const sessionId = frame.session_id || frame.sessionId;
+      if (typeof sessionId === 'string' && sessionId.length > 0 && sessionId !== this.providerSessionId) {
+        this.daemon.bindProviderSession(this, sessionId);
+      }
+      if (typeof frame.session_state?.session_id === 'string') {
+        this.daemon.bindProviderSession(this, frame.session_state.session_id);
+      }
+      if (frame.type === 'control_response' && typeof frame.response?.request_id === 'string') {
+        const requestId = frame.response.request_id;
+        if (this.initRequestIds.delete(requestId) && frame.response.subtype === 'success') {
+          this.initialized = true;
+          this.daemon.log(`session_initialized session=${this.id} pid=${this.workerPid}`);
+        }
+        const pending = this.pending.get(requestId);
+        if (pending && !pending.resolved && !pending.canceled) {
+          pending.resolved = true;
+          pending.resolvedAt = Date.now();
+          pending.resolvedBy = 'worker';
+          pending.response = frame;
+        }
+      }
+      if (frame.type === 'control_request' && typeof frame.request_id === 'string') {
+        const pending = {
+          requestId: frame.request_id,
+          raw,
+          frame,
+          subtype: frame.request?.subtype || '',
+          kind: frame.request?.subtype || '',
+          createdAt: Date.now(),
+          resolved: false,
+          canceled: false,
+          response: null,
+        };
+        this.pending.set(frame.request_id, pending);
+        if (this.pending.size > MAX_PENDING) {
+          const firstKey = this.pending.keys().next().value;
+          this.pending.delete(firstKey);
+        }
+      } else if (frame.type === 'control_cancel_request' && typeof frame.request_id === 'string') {
+        const pending = this.pending.get(frame.request_id);
+        if (pending) pending.canceled = true;
+      }
+    }
+
+    this.broadcastRawFrame(raw);
+  }
+
+  writeToWorker(raw) {
+    if (!this.alive || !this.worker || this.worker.killed) return false;
+    try {
+      this.worker.stdin.write(`${raw}\n`);
+      return true;
+    } catch (err) {
+      this.daemon.log(`worker_write_error session=${this.id} message=${JSON.stringify(String(err.message))}`);
+      return false;
+    }
+  }
+
+  handleClientFrame(conn, raw) {
+    const frame = parseJsonLine(raw);
+    if (!frame) {
+      this.writeToWorker(raw);
+      return;
+    }
+    this.recordEvent('in', raw, frame);
+
+    if (frame.type === 'control_response' && typeof frame.response?.request_id === 'string') {
+      this.handleClientControlResponse(conn, raw, frame);
+      return;
+    }
+
+    if (frame.type === 'control_request' && frame.request?.subtype === 'initialize') {
+      if (this.initialized) {
+        this.daemon.log(`client_reinitialize session=${this.id} client=${conn.id}`);
+      }
+      if (typeof frame.request_id === 'string') this.initRequestIds.add(frame.request_id);
+    }
+
+    this.writeToWorker(raw);
+  }
+
+  handleClientControlResponse(conn, raw, frame) {
+    const requestId = frame.response.request_id;
+    const pending = this.pending.get(requestId);
+    if (!pending) {
+      // Unknown ID: forward so the worker can produce the authoritative error.
+      this.writeToWorker(raw);
+      return;
+    }
+    if (pending.canceled) {
+      this.daemon.log(`control_response_canceled session=${this.id} request=${requestId} client=${conn.id}`);
+      return;
+    }
+    if (pending.resolved) {
+      this.daemon.log(`control_response_ignored session=${this.id} request=${requestId} client=${conn.id}`);
+      return;
+    }
+    if (!controlResponseMatches(pending, frame)) {
+      this.daemon.log(`control_response_invalid session=${this.id} request=${requestId} client=${conn.id}`);
+      return;
+    }
+    pending.resolved = true;
+    pending.resolvedAt = Date.now();
+    pending.resolvedBy = conn.id;
+    pending.response = frame;
+    this.daemon.log(`control_response_accepted session=${this.id} request=${requestId} subtype=${pending.subtype} client=${conn.id}`);
+    this.writeToWorker(raw);
+  }
+
+  stop() {
+    for (const conn of this.clients.values()) {
+      try { conn.socket.destroy(); } catch { /* ignore */ }
+    }
+    this.clients.clear();
+    this.pending.clear();
+    if (this.worker && this.alive) {
+      this.alive = false;
+      try { this.worker.kill('SIGTERM'); } catch { /* already gone */ }
+      const worker = this.worker;
+      setTimeout(() => {
+        try { if (worker && !worker.killed) worker.kill('SIGKILL'); } catch { /* ignore */ }
+      }, 2000).unref();
+    }
+  }
+}

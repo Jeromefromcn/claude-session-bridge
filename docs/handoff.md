@@ -2,29 +2,74 @@
 
 ## Current state
 
-- Repository initialized; no implementation code yet.
-- Requirements, research findings, and spike plan are in `README.md`, `docs/research-findings.md`, and `docs/design.md`.
-- Decision: keep the official Claude Code VS Code extension as the desktop UI; do not use a standalone UI.
-- First implementation step is **Phase 0: capture real extension ↔ CLI stream-json traffic** through a pass-through logging wrapper.
+- Phase 0 capture tooling and findings are complete through the probe harness:
+  - `bin/csb-logging-wrapper.sh`, `src/spike/logging-proxy.mjs`, `src/spike/drive-cli.mjs`.
+  - Captured protocol notes in `docs/spike-capture-protocol.md` and updated `docs/research-findings.md`.
+  - Capture logs stay outside the repo under `~/.local/state/claude-session-bridge/captures/` (redacted/truncated, mode 0600).
+- Minimal daemon + bridge wrapper prototype is implemented:
+  - `src/daemon/` (`main.mjs`, `daemon.mjs`, `session.mjs`, `history.mjs`, `web.mjs`) owns canonical CLI workers, pending control requests, event logs, and a localhost web server.
+  - `src/wrapper/bridge.mjs` + `bin/csb-wrapper.sh` preserve the direnv wrapper behavior, connect to the daemon over a Unix socket, buffer extension stdin until attach, forward stream-json frames, and detach without killing the worker.
+  - New sessions, disconnect survival, reattach via `--resume <provider-session-id>` (same live worker, context restored), permission and `AskUserQuestion` resolution, first-valid-response-wins, and dead-worker revival are covered by `node --test test/*.test.mjs` (16 tests passing).
+- Minimal phone-first mobile UI is implemented:
+  - `web/index.html` served by the daemon; token-protected API for session list, transcript history, pending permission/`AskUserQuestion` responses, and sending messages.
+  - Default bind is `127.0.0.1:3888`; token is read from `CSB_WEB_TOKEN` or generated in `<state-dir>/web-token` (mode 0600). Keep it localhost-only or Tailscale-only; no public port.
+  - Real-CLI E2E verified: mobile message sent while an extension-like client was attached appeared live in that client; transcript history loaded; permission and `AskUserQuestion` answers round-tripped through the daemon.
+
+## Commands
+
+```bash
+# Run tests
+cd /home/ubuntu/jerome/claude-session-bridge
+node --test test/*.test.mjs
+
+# Run daemon manually (example; auto-spawned by wrapper if absent)
+node src/daemon/main.mjs \
+  --socket "$HOME/.local/state/claude-session-bridge/daemon.sock" \
+  --log "$HOME/.local/state/claude-session-bridge/daemon.log" \
+  --web-bind 127.0.0.1 --web-port 3888
+
+# Read the mobile UI token, then open http://127.0.0.1:3888
+cat ~/.local/state/claude-session-bridge/web-token
+
+# Probe the real CLI through a wrapper
+node src/spike/drive-cli.mjs --scenario basic
+```
+
+To use the extension with the bridge, point `claudeCode.claudeProcessWrapper` at `/home/ubuntu/jerome/claude-session-bridge/bin/csb-wrapper.sh` so the extension invokes `csb-wrapper.sh <bundled-claude-binary> <extension args...>`. Preserve the existing direnv wrapper behavior; `bin/csb-wrapper.sh` sources `~/.claude/direnv-load.sh` and resolves the same fallback `claude` on `PATH`.
 
 ## Environment notes
 
-- Local Claude Code CLI and official VS Code extension are installed on the remote host; the extension supports `claudeCode.claudeProcessWrapper` (machine scope).
-- The machine already has a wrapper configured for direnv; inspect it before changing anything.
-- The VS Code machine settings file may be symlinked into a dotfiles repository. Back up the original setting and restore it after the capture; do not leave or commit temporary changes.
-- Node 24 is available (CloudCLI test used it); check `node --version` and use a suitable Node 22+ if needed.
-- A local Anthropic-compatible router is used for model traffic (`ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN`); never commit tokens or write them into repo files.
+- Local Claude Code CLI and official VS Code extension are installed (`2.1.358`) on the remote Linux host; Node `24.14.0` is available via nvm and Node `20.20.2` is the shell default; all scripts run on either.
+- The machine's `claudeCode.claudeProcessWrapper` currently still points to the original `/home/ubuntu/.claude/claude-direnv-wrapper.sh`. `~/.vscode-server/data/Machine/settings.json` is a symlink into a dotfiles repo; it was not modified during this work.
+- Custom Anthropic-compatible router is at `http://127.0.0.1:3456` via direnv; no Anthropic login/services are used.
+- A VS Code extension host and live Claude sessions are running. Do not disrupt them while verifying; do not leave temporary wrapper settings behind.
 
-## Immediate next steps
+## Remaining manual verification (real extension UI)
 
-1. Inspect existing wrapper and extension launch behavior; confirm wrapper argv/stdin expectations.
-2. Create the logging pass-through wrapper and record protocol traffic (redacted) for new session, tools, permission, AskUserQuestion, and resume/reopen.
-3. Update docs with capture findings, then start the minimal daemon + wrapper bridge.
-4. Build the minimal phone-first web UI only after the extension bridge is proven.
+The headless server cannot click the extension webview to open/type in a fresh chat, so the real-extension UI click-through is the one remaining Phase 0/acceptance check. When a user is at the VS Code UI:
+
+1. Back up the machine settings symlink without editing dotfiles:
+   `cp -a ~/.vscode-server/data/Machine/settings.json ~/.vscode-server/data/Machine/settings.json.csb-bak-YYYYMMDD`
+2. Make `settings.json` a regular file copy of the dotfiles target with only `claudeCode.claudeProcessWrapper` changed to `/home/ubuntu/jerome/claude-session-bridge/bin/csb-wrapper.sh` (unlink the symlink first; keep the dotfiles target untouched).
+3. Start the daemon (or let the wrapper auto-start it). In the extension: open a new chat, send a prompt, trigger a tool permission and `AskUserQuestion`, then reload/reopen the conversation while the daemon holds the session; verify context restores without `session_held_by_background`.
+4. Open `http://127.0.0.1:3888` (or Tailscale-only address) and verify sessions/history/prompt/message parity.
+5. Restore the exact backup symlink:
+   `mv -f ~/.vscode-server/data/Machine/settings.json.csb-bak-YYYYMMDD ~/.vscode-server/data/Machine/settings.json`
+   and verify `readlink -f ~/.vscode-server/data/Machine/settings.json` still resolves to the dotfiles file.
+
+## Suggested next steps
+
+1. Complete the manual real-extension click-through above; capture any extension-specific hook/control frames observed (e.g., `hook_callback`, `request_user_dialog`) and update `docs/spike-capture-protocol.md`.
+2. Phase 3 hardening:
+   - daemon restart recovery from persisted metadata/transcripts;
+   - user service setup (systemd user unit) documented, not committed with secrets;
+   - version pinning/compatibility notes for extension/CLI upgrades;
+   - revisit `request_user_dialog` handling and hook callback compatibility on reattach if needed.
+3. Security: confirm web bind/auth assumptions for Tailscale/reverse-proxy; never commit `web-token`, captures, or environment secrets.
 
 ## Safety rules
 
-- Preserve the existing VS Code extension setup; back up machine settings before temporary edits and restore them.
+- Preserve the existing VS Code extension setup; back up and restore machine settings before/after temporary edits.
 - Do not modify the user's dotfiles repo permanently.
 - Do not commit secrets; redact tokens in any captured logs.
 - No Anthropic services/accounts; local harness + custom router only.

@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Claude Session Bridge</title>
+<style>
+  :root {
+    --bg: #f4f5f7;
+    --surface: #ffffff;
+    --surface-2: #eceef2;
+    --text: #14161a;
+    --muted: #5d6470;
+    --border: #d8dce3;
+    --accent: #2f6fed;
+    --accent-text: #ffffff;
+    --user-bg: #dce8ff;
+    --user-text: #102a5c;
+    --danger: #b42318;
+    --danger-bg: #fde8e6;
+    --ok: #1f7a3f;
+    --warn: #8a5a00;
+    --warn-bg: #fff3d6;
+    --radius: 12px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #101215;
+      --surface: #181b20;
+      --surface-2: #22262d;
+      --text: #e9ecf1;
+      --muted: #9aa3b0;
+      --border: #2d333c;
+      --accent: #6d9bff;
+      --accent-text: #081226;
+      --user-bg: #1e3359;
+      --user-text: #dbe6ff;
+      --danger: #ff8a80;
+      --danger-bg: #3a1c1a;
+      --ok: #6fd08c;
+      --warn: #f0c36a;
+      --warn-bg: #3a2e16;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.45;
+    -webkit-text-size-adjust: 100%;
+  }
+  button, input, textarea { font: inherit; color: inherit; }
+  button {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    border-radius: 10px;
+    padding: 10px 14px;
+    cursor: pointer;
+    min-height: 44px;
+  }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: transparent; font-weight: 600; }
+  button.danger { background: var(--danger-bg); color: var(--danger); border-color: transparent; font-weight: 600; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .hidden { display: none !important; }
+  .app { max-width: 760px; margin: 0 auto; min-height: 100%; display: flex; flex-direction: column; }
+  .bar {
+    position: sticky; top: 0; z-index: 5;
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 14px;
+    padding-top: max(10px, env(safe-area-inset-top));
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .bar h1 { font-size: 16px; margin: 0; flex: 1; }
+  .status { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+  .status.online { background: var(--ok); }
+  .status.offline { background: var(--danger); }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+  .button-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .login { padding: 28px 18px; display: flex; flex-direction: column; gap: 12px; }
+  .login h2 { margin: 0; font-size: 20px; }
+  .login input {
+    width: 100%; padding: 12px; border-radius: 10px;
+    border: 1px solid var(--border); background: var(--surface);
+  }
+  .banner {
+    margin: 8px 14px 0; padding: 10px 12px; border-radius: 10px;
+    background: var(--warn-bg); color: var(--warn); font-size: 13px;
+  }
+  .banner.error { background: var(--danger-bg); color: var(--danger); }
+  .session-list { padding: 10px 14px 24px; display: flex; flex-direction: column; gap: 8px; }
+  .session-card {
+    width: 100%; text-align: left; background: var(--surface);
+    border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 12px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .session-card .top { display: flex; align-items: center; gap: 8px; }
+  .session-card .title { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge {
+    font-size: 11px; font-weight: 700; border-radius: 999px;
+    padding: 2px 8px; background: var(--warn-bg); color: var(--warn);
+  }
+  .badge.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+  .session-card .path { font-family: var(--mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .detail { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  .messages {
+    padding: 12px 14px 16px;
+    display: flex; flex-direction: column; gap: 10px;
+    flex: 1;
+  }
+  .empty { padding: 24px 14px; text-align: center; color: var(--muted); }
+  .msg { max-width: 92%; border-radius: var(--radius); padding: 9px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .msg.user { align-self: flex-end; background: var(--user-bg); color: var(--user-text); }
+  .msg.assistant { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); }
+  .msg .tool {
+    margin-top: 6px; font-family: var(--mono); font-size: 12px;
+    background: var(--surface-2); border-radius: 8px; padding: 5px 8px;
+    white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted);
+  }
+  .pending { padding: 10px 14px 0; display: flex; flex-direction: column; gap: 10px; }
+  .prompt-card {
+    background: var(--surface);
+    border: 2px solid var(--accent);
+    border-radius: var(--radius);
+    padding: 12px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .prompt-card h3 { margin: 0; font-size: 14px; }
+  .prompt-card pre {
+    margin: 0; font-family: var(--mono); font-size: 12px;
+    background: var(--surface-2); border-radius: 8px; padding: 8px;
+    white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto;
+  }
+  .question { display: flex; flex-direction: column; gap: 6px; }
+  .question .q-title { font-weight: 600; }
+  .question .options { display: flex; flex-wrap: wrap; gap: 8px; }
+  .option-btn.selected { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+  .option-btn { min-height: 40px; padding: 8px 12px; }
+  .composer {
+    position: sticky; bottom: 0; z-index: 4;
+    display: flex; gap: 8px; align-items: flex-end;
+    padding: 10px 14px;
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--bg) 92%, transparent);
+    backdrop-filter: blur(12px);
+    border-top: 1px solid var(--border);
+  }
+  .composer textarea {
+    flex: 1; resize: none; min-height: 44px; max-height: 140px;
+    padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .back-btn { padding: 8px 10px; min-height: 38px; }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <div class="bar">
+    <button id="backBtn" class="back-btn hidden" type="button" aria-label="Back to sessions">Back</button>
+    <h1 id="title">Claude Session Bridge</h1>
+    <span id="statusDot" class="status" title="Connection status"></span>
+  </div>
+  <div id="banner" class="banner hidden"></div>
+
+  <section id="loginView" class="login hidden">
+    <h2>Enter access token</h2>
+    <p class="muted small">Use the local token from the daemon's web-token file (or CSB_WEB_TOKEN).</p>
+    <form id="loginForm">
+      <input id="tokenInput" type="password" autocomplete="current-password" placeholder="Access token" required>
+      <div style="margin-top:10px"><button class="primary" type="submit" style="width:100%">Connect</button></div>
+    </form>
+  </section>
+
+  <section id="sessionsView" class="hidden">
+    <div id="sessionList" class="session-list"></div>
+  </section>
+
+  <section id="detailView" class="detail hidden">
+    <div id="pendingArea" class="pending"></div>
+    <div id="messages" class="messages"></div>
+    <form id="composer" class="composer">
+      <textarea id="messageInput" rows="1" placeholder="Message Claude..."></textarea>
+      <button class="primary" type="submit" id="sendBtn">Send</button>
+    </form>
+  </section>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  const TOKEN_KEY = 'csb_token';
+  const POLL_MS = 1500;
+
+  const state = {
+    token: localStorage.getItem(TOKEN_KEY) || '',
+    sessions: [],
+    selectedId: null,
+    detail: null,
+    questionSelections: {},
+    lastDetailSignature: '',
+    error: '',
+    busy: false,
+  };
+
+  const el = (id) => document.getElementById(id);
+  const views = {
+    login: el('loginView'),
+    sessions: el('sessionsView'),
+    detail: el('detailView'),
+  };
+
+  function showBanner(message, isError) {
+    const banner = el('banner');
+    if (!message) {
+      banner.classList.add('hidden');
+      banner.textContent = '';
+      return;
+    }
+    banner.textContent = message;
+    banner.classList.toggle('error', Boolean(isError));
+    banner.classList.remove('hidden');
+  }
+
+  function setStatus(online) {
+    const dot = el('statusDot');
+    dot.classList.toggle('online', online === true);
+    dot.classList.toggle('offline', online === false);
+  }
+
+  function showView(name) {
+    for (const [key, node] of Object.entries(views)) {
+      node.classList.toggle('hidden', key !== name);
+    }
+    el('backBtn').classList.toggle('hidden', name !== 'detail');
+    if (name !== 'detail') el('title').textContent = 'Claude Session Bridge';
+  }
+
+  async function api(path, options) {
+    const opts = options || {};
+    const headers = Object.assign({ Authorization: 'Bearer ' + state.token }, opts.headers || {});
+    if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+    const response = await fetch(path, {
+      method: opts.method || 'GET',
+      headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+    let data = null;
+    try { data = await response.json(); } catch (err) { data = null; }
+    if (response.status === 401) {
+      state.token = '';
+      localStorage.removeItem(TOKEN_KEY);
+      throw Object.assign(new Error('Unauthorized token'), { unauthorized: true });
+    }
+    if (!response.ok) {
+      throw new Error((data && data.error) || ('Request failed: ' + response.status));
+    }
+    return data;
+  }
+
+  function clearNode(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function renderLogin() {
+    showView('login');
+    el('title').textContent = 'Claude Session Bridge';
+    setStatus(null);
+    setTimeout(() => el('tokenInput').focus(), 50);
+  }
+
+  function shortId(id) {
+    return id ? String(id).slice(0, 8) : '';
+  }
+
+  function renderSessions() {
+    if (state.selectedId) {
+      showView('detail');
+      return;
+    }
+    showView('sessions');
+    el('title').textContent = 'Sessions';
+    const list = el('sessionList');
+    clearNode(list);
+    if (!state.sessions.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = 'No sessions yet. Start a chat in the VS Code extension.';
+      list.appendChild(empty);
+      return;
+    }
+    for (const session of state.sessions) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'session-card';
+      const top = document.createElement('div');
+      top.className = 'top';
+      const status = document.createElement('span');
+      status.className = 'status ' + (session.alive ? 'online' : 'offline');
+      const title = document.createElement('span');
+      title.className = 'title';
+      title.textContent = session.title || shortId(session.id);
+      top.appendChild(status);
+      top.appendChild(title);
+      if (session.pendingCount > 0) {
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = session.pendingCount + ' waiting';
+        top.appendChild(badge);
+      }
+      const path = document.createElement('div');
+      path.className = 'path muted';
+      path.textContent = session.cwd + ' · ' + shortId(session.providerSessionId || session.id);
+      card.appendChild(top);
+      card.appendChild(path);
+      card.addEventListener('click', () => selectSession(session.id));
+      list.appendChild(card);
+    }
+  }
+
+  async function selectSession(id) {
+    state.selectedId = id;
+    state.detail = null;
+    state.lastDetailSignature = '';
+    state.questionSelections = {};
+    showView('detail');
+    el('title').textContent = shortId(id);
+    await refreshDetail();
+  }
+
+  function backToSessions() {
+    state.selectedId = null;
+    state.detail = null;
+    state.lastDetailSignature = '';
+    renderSessions();
+    refreshSessions();
+  }
+
+  function addTextBlock(parent, className, text) {
+    const div = document.createElement('div');
+    div.className = className;
+    div.textContent = text;
+    parent.appendChild(div);
+  }
+
+  function renderHistory(messages) {
+    const container = el('messages');
+    clearNode(container);
+    if (!messages.length) {
+      addTextBlock(container, 'empty', 'No messages yet.');
+      return;
+    }
+    for (const message of messages) {
+      const bubble = document.createElement('div');
+      bubble.className = 'msg ' + (message.role === 'user' ? 'user' : 'assistant');
+      if (message.text) {
+        const text = document.createElement('div');
+        text.textContent = message.text;
+        bubble.appendChild(text);
+      }
+      for (const tool of message.tools || []) {
+        const toolNode = document.createElement('div');
+        toolNode.className = 'tool';
+        toolNode.textContent = 'tool: ' + tool.name + (tool.inputPreview ? ' ' + tool.inputPreview : '');
+        bubble.appendChild(toolNode);
+      }
+      container.appendChild(bubble);
+    }
+  }
+
+  function questionKey(requestId, questionIndex) {
+    return requestId + '::' + questionIndex;
+  }
+
+  function renderPromptCard(prompt) {
+    const card = document.createElement('div');
+    card.className = 'prompt-card';
+    const header = document.createElement('h3');
+    const request = prompt.input || {};
+    if (prompt.subtype === 'can_use_tool' && prompt.tool_name === 'AskUserQuestion') {
+      header.textContent = 'Question from Claude';
+      card.appendChild(header);
+      const questions = Array.isArray(request.questions) ? request.questions : [];
+      const submitBtn = document.createElement('button');
+      submitBtn.type = 'button';
+      submitBtn.className = 'primary';
+      submitBtn.textContent = 'Submit answers';
+      const answerState = () => {
+        const answers = {};
+        for (let qi = 0; qi < questions.length; qi += 1) {
+          const question = questions[qi];
+          const key = question.question || question.header || ('Question ' + (qi + 1));
+          const selected = state.questionSelections[questionKey(prompt.request_id, qi)];
+          if (question.multiSelect) {
+            if (Array.isArray(selected) && selected.length) answers[key] = selected;
+          } else if (typeof selected === 'string' && selected) {
+            answers[key] = selected;
+          }
+        }
+        return answers;
+      };
+      const updateSubmit = () => {
+        const answers = answerState();
+        submitBtn.disabled = Object.keys(answers).length !== questions.length || state.busy;
+      };
+      questions.forEach((question, qi) => {
+        const block = document.createElement('div');
+        block.className = 'question';
+        addTextBlock(block, 'q-title', question.question || question.header || ('Question ' + (qi + 1)));
+        const options = document.createElement('div');
+        options.className = 'options';
+        for (const option of question.options || []) {
+          const label = option && option.label ? option.label : String(option);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'option-btn';
+          btn.textContent = label;
+          const isSelected = () => {
+            const current = state.questionSelections[questionKey(prompt.request_id, qi)];
+            return question.multiSelect ? Array.isArray(current) && current.includes(label) : current === label;
+          };
+          btn.classList.toggle('selected', isSelected());
+          btn.addEventListener('click', () => {
+            const key = questionKey(prompt.request_id, qi);
+            if (question.multiSelect) {
+              const current = Array.isArray(state.questionSelections[key]) ? state.questionSelections[key] : [];
+              state.questionSelections[key] = current.includes(label)
+                ? current.filter((item) => item !== label)
+                : current.concat([label]);
+            } else {
+              state.questionSelections[key] = label;
+            }
+            for (const sibling of options.querySelectorAll('button')) {
+              sibling.classList.remove('selected');
+            }
+            for (let oi = 0; oi < options.children.length; oi += 1) {
+              const child = options.children[oi];
+              const childLabel = (question.options || [])[oi]?.label ?? String((question.options || [])[oi]);
+              const current = state.questionSelections[key];
+              const active = question.multiSelect
+                ? Array.isArray(current) && current.includes(childLabel)
+                : current === childLabel;
+              child.classList.toggle('selected', active);
+            }
+            updateSubmit();
+          });
+          options.appendChild(btn);
+        }
+        block.appendChild(options);
+        card.appendChild(block);
+      });
+      submitBtn.addEventListener('click', async () => {
+        const answers = answerState();
+        if (Object.keys(answers).length !== questions.length) return;
+        await respondToPrompt(prompt.request_id, { answers });
+      });
+      updateSubmit();
+      card.appendChild(submitBtn);
+      return card;
+    }
+
+    if (prompt.subtype === 'can_use_tool') {
+      header.textContent = 'Permission requested: ' + (prompt.tool_name || 'tool');
+      card.appendChild(header);
+      if (prompt.description) addTextBlock(card, 'muted small', prompt.description);
+      const pre = document.createElement('pre');
+      pre.textContent = JSON.stringify({ tool: prompt.tool_name, input: prompt.input }, null, 2);
+      card.appendChild(pre);
+      const row = document.createElement('div');
+      row.className = 'button-row';
+      const allow = document.createElement('button');
+      allow.type = 'button';
+      allow.className = 'primary';
+      allow.textContent = 'Allow';
+      allow.disabled = state.busy;
+      allow.addEventListener('click', () => respondToPrompt(prompt.request_id, { decision: 'allow' }));
+      const deny = document.createElement('button');
+      deny.type = 'button';
+      deny.className = 'danger';
+      deny.textContent = 'Deny';
+      deny.disabled = state.busy;
+      deny.addEventListener('click', () => respondToPrompt(prompt.request_id, { decision: 'deny' }));
+      row.appendChild(allow);
+      row.appendChild(deny);
+      card.appendChild(row);
+      return card;
+    }
+
+    header.textContent = 'Prompt waiting';
+    card.appendChild(header);
+    addTextBlock(card, 'muted small', 'Answer this prompt in the VS Code extension.');
+    return card;
+  }
+
+  function renderDetail() {
+    const detail = state.detail;
+    if (!detail) return;
+    el('title').textContent = detail.session.title || shortId(detail.session.id);
+    const pendingArea = el('pendingArea');
+    clearNode(pendingArea);
+    for (const prompt of detail.pending || []) {
+      pendingArea.appendChild(renderPromptCard(prompt));
+    }
+    renderHistory(detail.history?.messages || []);
+    const sendBtn = el('sendBtn');
+    sendBtn.disabled = !detail.session.alive || state.busy;
+    el('messageInput').disabled = !detail.session.alive;
+  }
+
+  async function respondToPrompt(requestId, payload) {
+    if (!state.selectedId || state.busy) return;
+    state.busy = true;
+    showBanner('', false);
+    try {
+      await api('/api/sessions/' + encodeURIComponent(state.selectedId) + '/respond', {
+        method: 'POST',
+        body: Object.assign({ request_id: requestId }, payload),
+      });
+      for (const key of Object.keys(state.questionSelections)) {
+        if (key.startsWith(requestId + '::')) delete state.questionSelections[key];
+      }
+    } catch (err) {
+      if (!err.unauthorized) showBanner(err.message, true);
+    } finally {
+      state.busy = false;
+      await refreshDetail();
+    }
+  }
+
+  async function sendMessage(event) {
+    event.preventDefault();
+    const input = el('messageInput');
+    const text = input.value.trim();
+    if (!text || !state.selectedId || state.busy) return;
+    state.busy = true;
+    showBanner('', false);
+    try {
+      await api('/api/sessions/' + encodeURIComponent(state.selectedId) + '/messages', {
+        method: 'POST',
+        body: { text },
+      });
+      input.value = '';
+      input.style.height = 'auto';
+    } catch (err) {
+      if (!err.unauthorized) showBanner(err.message, true);
+    } finally {
+      state.busy = false;
+      await refreshDetail();
+      refreshSessions();
+    }
+  }
+
+  async function refreshSessions() {
+    if (!state.token) return;
+    try {
+      const data = await api('/api/sessions');
+      state.sessions = data.sessions || [];
+      setStatus(true);
+      showBanner('', false);
+      if (!state.selectedId) renderSessions();
+    } catch (err) {
+      setStatus(false);
+      if (err.unauthorized) {
+        renderLogin();
+      } else {
+        showBanner(err.message, true);
+      }
+    }
+  }
+
+  async function refreshDetail() {
+    if (!state.token || !state.selectedId) return;
+    try {
+      const data = await api('/api/sessions/' + encodeURIComponent(state.selectedId));
+      state.detail = data;
+      setStatus(true);
+      const messages = el('messages');
+      const nearBottom = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 120;
+      const signature = JSON.stringify({
+        pending: data.pending,
+        history: data.history,
+        alive: data.session.alive,
+        title: data.session.title,
+      });
+      if (signature !== state.lastDetailSignature) {
+        state.lastDetailSignature = signature;
+        renderDetail();
+        if (nearBottom) messages.scrollTop = messages.scrollHeight;
+      } else {
+        el('sendBtn').disabled = !data.session.alive || state.busy;
+        el('messageInput').disabled = !data.session.alive;
+      }
+    } catch (err) {
+      if (err.unauthorized) {
+        renderLogin();
+      } else {
+        setStatus(false);
+        showBanner(err.message, true);
+      }
+    }
+  }
+
+  async function poll() {
+    if (!state.token) return;
+    await refreshSessions();
+    if (state.selectedId) await refreshDetail();
+  }
+
+  el('loginForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    state.token = el('tokenInput').value.trim();
+    if (!state.token) return;
+    localStorage.setItem(TOKEN_KEY, state.token);
+    el('tokenInput').value = '';
+    showBanner('', false);
+    await refreshSessions();
+    if (state.token) {
+      if (state.selectedId) showView('detail');
+      else showView('sessions');
+    }
+  });
+
+  el('backBtn').addEventListener('click', backToSessions);
+  el('composer').addEventListener('submit', sendMessage);
+  el('messageInput').addEventListener('input', (event) => {
+    const node = event.target;
+    node.style.height = 'auto';
+    node.style.height = Math.min(node.scrollHeight, 140) + 'px';
+  });
+  el('messageInput').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      el('composer').requestSubmit();
+    }
+  });
+
+  (async function start() {
+    if (!state.token) {
+      renderLogin();
+      return;
+    }
+    await refreshSessions();
+    if (state.token) {
+      if (state.selectedId) showView('detail');
+      else showView('sessions');
+    }
+    setInterval(poll, POLL_MS);
+  })();
+})();
+</script>
+</body>
+</html>

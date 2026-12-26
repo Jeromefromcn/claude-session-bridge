@@ -1,0 +1,230 @@
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { PROTOCOL_VERSION, parseCliArgs, parseJsonLine } from '../shared/protocol.mjs';
+import { Session } from './session.mjs';
+
+export class Daemon {
+  constructor({ socketPath, log }) {
+    this.socketPath = socketPath;
+    this.log = log || (() => {});
+    this.sessions = new Map();
+    this.byProviderSession = new Map();
+    this.server = null;
+    this.nextConnectionId = 1;
+    this.shuttingDown = false;
+  }
+
+  bindProviderSession(session, providerSessionId) {
+    if (!providerSessionId) return;
+    const previous = session.providerSessionId;
+    if (previous && previous !== providerSessionId && this.byProviderSession.get(previous) === session) {
+      this.byProviderSession.delete(previous);
+    }
+    session.providerSessionId = providerSessionId;
+    this.byProviderSession.set(providerSessionId, session);
+  }
+
+  async start() {
+    fs.mkdirSync(path.dirname(this.socketPath), { recursive: true, mode: 0o700 });
+    if (fs.existsSync(this.socketPath)) {
+      try {
+        fs.unlinkSync(this.socketPath);
+      } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+      }
+    }
+
+    this.server = net.createServer((socket) => this.handleConnection(socket));
+    await new Promise((resolve, reject) => {
+      this.server.once('error', reject);
+      this.server.listen(this.socketPath, () => {
+        this.server.off('error', reject);
+        resolve();
+      });
+    });
+    try {
+      fs.chmodSync(this.socketPath, 0o600);
+    } catch {
+      // Best effort; parent directory is 0700.
+    }
+    this.log(`daemon_listening socket=${this.socketPath} pid=${process.pid}`);
+  }
+
+  handleConnection(socket) {
+    const conn = {
+      id: this.nextConnectionId++,
+      socket,
+      session: null,
+      buffer: '',
+    };
+    socket.setEncoding('utf8');
+
+    socket.on('data', (chunk) => {
+      conn.buffer += chunk;
+      let newlineIndex;
+      while ((newlineIndex = conn.buffer.indexOf('\n')) >= 0) {
+        const line = conn.buffer.slice(0, newlineIndex);
+        conn.buffer = conn.buffer.slice(newlineIndex + 1);
+        if (!line.trim()) continue;
+        this.handleConnectionLine(conn, line);
+      }
+    });
+
+    socket.on('close', () => {
+      if (conn.session) {
+        conn.session.detach(conn);
+        conn.session = null;
+      }
+    });
+    socket.on('error', () => {
+      // Close handler performs detach.
+    });
+  }
+
+  send(conn, message) {
+    if (!conn.socket || conn.socket.destroyed || !conn.socket.writable) return;
+    try {
+      conn.socket.write(`${JSON.stringify(message)}\n`);
+    } catch {
+      // Ignore socket teardown races.
+    }
+  }
+
+  handleConnectionLine(conn, line) {
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      this.send(conn, { type: 'error', message: 'invalid JSON protocol message' });
+      return;
+    }
+    if (!message || typeof message !== 'object') {
+      this.send(conn, { type: 'error', message: 'protocol message must be an object' });
+      return;
+    }
+
+    if (message.type === 'attach') {
+      if (conn.session) {
+        this.send(conn, { type: 'error', message: 'connection already attached' });
+        return;
+      }
+      this.handleAttach(conn, message);
+      return;
+    }
+
+    if (!conn.session) {
+      this.send(conn, { type: 'error', message: 'connection is not attached' });
+      return;
+    }
+
+    if (message.type === 'client_frame') {
+      if (typeof message.frame !== 'string') {
+        this.send(conn, { type: 'error', message: 'client_frame.frame must be a string' });
+        return;
+      }
+      conn.session.handleClientFrame(conn, message.frame);
+    } else if (message.type === 'detach') {
+      conn.session.detach(conn);
+      conn.session = null;
+      conn.socket.end();
+    } else if (message.type === 'ping') {
+      this.send(conn, { type: 'pong' });
+    } else {
+      this.send(conn, { type: 'error', message: `unknown protocol message type: ${message.type}` });
+    }
+  }
+
+  validateAttach(message) {
+    if (message.protocol !== undefined && message.protocol !== PROTOCOL_VERSION) {
+      return `protocol mismatch: expected ${PROTOCOL_VERSION}, got ${message.protocol}`;
+    }
+    if (typeof message.realBinary !== 'string' || message.realBinary.length === 0) {
+      return 'attach.realBinary must be a non-empty string';
+    }
+    if (!Array.isArray(message.args) || !message.args.every((arg) => typeof arg === 'string')) {
+      return 'attach.args must be an array of strings';
+    }
+    if (typeof message.cwd !== 'string' || message.cwd.length === 0) {
+      return 'attach.cwd must be a non-empty string';
+    }
+    if (!message.env || typeof message.env !== 'object' || Array.isArray(message.env)) {
+      return 'attach.env must be an object';
+    }
+    for (const [key, value] of Object.entries(message.env)) {
+      if (typeof value !== 'string') return `attach.env.${key} must be a string`;
+    }
+    return null;
+  }
+
+  handleAttach(conn, message) {
+    const validationError = this.validateAttach(message);
+    if (validationError) {
+      this.send(conn, { type: 'error', message: validationError });
+      return;
+    }
+
+    const parsed = parseCliArgs(message.args);
+    const resumeId = parsed.resumeId || parsed.sessionId || null;
+    let session = null;
+    let reason = 'new';
+
+    if (resumeId) {
+      session = this.sessions.get(resumeId) || this.byProviderSession.get(resumeId) || null;
+      if (session && session.alive) {
+        reason = 'reattach';
+      } else if (session && !session.alive) {
+        reason = 'revive';
+        session.reviveWithResume(resumeId);
+      } else {
+        reason = 'resume_new';
+        session = new Session(this, {
+          id: randomUUID(),
+          realBinary: message.realBinary,
+          args: message.args,
+          cwd: message.cwd,
+          env: message.env,
+          providerSessionId: resumeId,
+        });
+        this.sessions.set(session.id, session);
+        if (resumeId) this.byProviderSession.set(resumeId, session);
+        session.startWorker();
+      }
+    } else {
+      session = new Session(this, {
+        id: randomUUID(),
+        realBinary: message.realBinary,
+        args: message.args,
+        cwd: message.cwd,
+        env: message.env,
+        providerSessionId: null,
+      });
+      this.sessions.set(session.id, session);
+      session.startWorker();
+    }
+
+    conn.session = session;
+    const attached = session.attach(conn);
+    if (attached) {
+      this.log(`attach session=${session.id} reason=${reason} resume=${resumeId || 'none'} cwd=${message.cwd}`);
+    } else {
+      conn.session = null;
+    }
+  }
+
+  async stop() {
+    if (this.shuttingDown) return;
+    this.shuttingDown = true;
+    this.log('daemon_stopping');
+    for (const session of this.sessions.values()) session.stop();
+    if (this.server) {
+      await new Promise((resolve) => this.server.close(() => resolve()));
+    }
+    try {
+      if (fs.existsSync(this.socketPath)) fs.unlinkSync(this.socketPath);
+    } catch {
+      // Best effort cleanup.
+    }
+  }
+}

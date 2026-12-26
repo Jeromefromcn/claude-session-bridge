@@ -2,7 +2,7 @@
 
 Keep the official Claude Code VS Code extension as the desktop UI while a local daemon owns the actual session, so the session survives disconnects and a minimal mobile web UI can view messages and answer prompts.
 
-**Status:** research/spike planning; no implementation yet.
+**Status:** Phase 0 protocol capture complete via probe harness; minimal daemon + bridge wrapper + phone-first web UI prototype implemented with tests. Real-extension UI click-through remains a manual verification step (see `docs/handoff.md`).
 
 ## Goal
 
@@ -49,19 +49,35 @@ Key properties:
 - Permission and `AskUserQuestion` control requests are broadcast to attached clients; the first valid response resolves for everyone.
 - Messages sent from mobile are forwarded into the session and visible in the extension.
 
-## Repository layout (planned)
+## Repository layout
 
 ```
-bin/        wrapper entrypoint invoked by the VS Code extension
-src/        daemon, session manager, stream-json bridge, protocol adapters
+bin/        wrapper entrypoints invoked by the VS Code extension (bridge + Phase 0 logging)
+src/        daemon, session manager, stream-json bridge, protocol helpers, Phase 0 spike tools
 web/        minimal phone-first web UI
-test/       tests
-docs/       research findings, design, handoff notes
+test/       unit and integration tests
+docs/       research findings, captured protocol, design, handoff notes
 ```
+
+## Quick start
+
+```bash
+# Tests (Node 20+)
+node --test test/*.test.mjs
+
+# Daemon (localhost web UI at http://127.0.0.1:3888, token in state dir)
+node src/daemon/main.mjs --web-bind 127.0.0.1 --web-port 3888
+cat ~/.local/state/claude-session-bridge/web-token
+```
+
+- Point VS Code's `claudeCode.claudeProcessWrapper` at `bin/csb-wrapper.sh` (back up/restore the machine settings symlink; do not edit dotfiles permanently). The wrapper preserves the existing direnv behavior and attaches to the daemon over a Unix socket under the state directory (`CSB_SOCKET` overrides).
+- Default state/capture paths are under `~/.local/state/claude-session-bridge/` (logs and web token stay outside the repo; mode 0600).
+- The daemon is auto-spawned detached by the wrapper if not already running; keep the web UI on localhost or Tailscale only, never a public port.
 
 ## Documentation
 
 - [docs/research-findings.md](docs/research-findings.md) — verified facts about the extension, CLI, `/bg`, wrappers, and protocol
+- [docs/spike-capture-protocol.md](docs/spike-capture-protocol.md) — Phase 0 capture setup, frame sequences, control-request shapes, resume/reinitialize findings
 - [docs/design.md](docs/design.md) — requirements, acceptance criteria, architecture, spike plan, open questions
 - [docs/handoff.md](docs/handoff.md) — current state and next steps for the next implementation session
 
