@@ -73,7 +73,7 @@ session daemon
 - Auth: local token/password; bind localhost or Tailscale-only; no public port.
 - No extra features beyond the requirements.
 
-## Phase 0: capture real protocol traffic (first step)
+## Phase 0: capture real protocol traffic (capture complete via probe harness; extension UI click-through pending)
 
 Before writing the bridge, capture what the official extension actually sends/receives:
 

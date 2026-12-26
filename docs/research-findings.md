@@ -55,6 +55,19 @@ Environment inspected: Claude Code CLI `2.1.337` / `2.1.358`, official VS Code e
   - https://code.claude.com/docs/en/sessions
   - https://code.claude.com/docs/en/cross-session-messaging
 
+## Phase 0 capture findings (CLI 2.1.358)
+
+Detailed captured frames, field shapes, and scenarios are in [spike-capture-protocol.md](spike-capture-protocol.md). Key additions verified with the logging wrapper and probe harness:
+
+- Extension launch argv/env shape captured; wrapper receives `<bundled-claude-binary>` first, then CLI args; `cwd` is the workspace folder; `CLAUDE_CODE_ENTRYPOINT=claude-vscode` is set by the extension.
+- Initialize flow: client sends `control_request` subtype `initialize`, CLI returns `control_response` with commands/models/session state, then user prompt is sent as `{"type":"user","session_id":"","message":{"role":"user","content":[...]},"parent_tool_use_id":null}`. `system/init` with `session_id` follows the first user frame.
+- `can_use_tool` permission request/response shapes captured (allow carries `updatedInput` and `toolUseID`); the CLI echoes accepted `control_response` frames on stdout.
+- `AskUserQuestion` is delivered as `can_use_tool` with `tool_name:"AskUserQuestion"` and `requires_user_interaction:true`; allow response adds `updatedInput.answers` keyed by question text.
+- A second `initialize` on a live worker succeeds, returns full capabilities, and keeps conversation context; `--resume <provider-session-id>` restores context.
+- Resuming an idle session held by another live process succeeded in capture (no `session_held_by_background`); daemon reattach avoids spawning a competing CLI regardless.
+- With `--replay-user-messages`, user frames sent into the session are echoed to attached clients, which lets mobile messages appear live in the extension.
+- Extension logs confirm resume is passed as the provider session id from the transcript.
+
 ## Other findings
 
 - Cross-session messaging sockets (`CLAUDE_CODE_MESSAGING_SOCKET`) can inject plain-text peer messages into a running session, but peer messages are not user consent, cannot approve permissions, and do not support structured `AskUserQuestion` answers. Not a control channel.
