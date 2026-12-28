@@ -13,8 +13,8 @@
 
 | Command | Result | Notes |
 |---|---|---|
-| `node --test test/*.test.mjs` | **PASS** — 37 tests, 37 pass, 0 fail (exit 0) | Formal suite: `protocol.test.mjs` (6), `daemon-bridge.test.mjs` (27), `web-api.test.mjs` (4). |
-| `npm test` | **PASS** — 43 tests, 43 pass, 0 fail (exit 0) | Formal suite plus `spike/test/*.test.mjs` (6). |
+| `node --test test/*.test.mjs` | **PASS** — 43 tests, 43 pass, 0 fail (exit 0) | Formal suite: `protocol.test.mjs` (6), `daemon-bridge.test.mjs` (33), `web-api.test.mjs` (4). |
+| `npm test` | **PASS** — 49 tests, 49 pass, 0 fail (exit 0) | Formal suite plus `spike/test/*.test.mjs` (6). |
 
 ### Covered automated scenarios
 
@@ -26,10 +26,12 @@
 - Canonical session metadata (`id`, `providerSessionId`, `cwd`, `pid`, `alive`, `initialized`, `attachedClients`, `pendingRequests`, `createdAt`, `updatedAt`, `bgsVisible: false`, `workerExit`), `list_sessions`/`session_info` on attached and unattached connections, `request_id` echo, protocol mismatch rejection, `attach_ok` metadata.
 - Worker exit lifecycle: state cleared, pending prompts dropped, `worker_exit` broadcast, `workerExit` metadata; spawn failure reports `error` then `worker_exit` (`code: 127`) and wrapper exits non-zero.
 - Revive policy: dead known session revives with normalized `--resume <providerId>` preserving other flags; dead session with no provider id refuses revive; revive/spawn errors return protocol `error`.
-- Reattach replay ordering: pending control request replayed only after the client's initialize `control_response`, exactly once; resolved requests are not replayed.
+- Reattach replay ordering: pending control request replayed only after the client's initialize `control_response`, exactly once; resolved requests are not replayed; two clients attaching to the same pending request both receive handshake-ordered replay.
+- Revive detaches lingering clients from the dead session; late worker stderr after overflow is ignored; resolved and canceled pending request ids are pruned from per-connection tracking.
 - Extension `end_session` control request is intercepted by the daemon (success response returned to the requesting client) and never forwarded to the worker, keeping the worker alive across extension host reload/close.
 - Stream robustness: malformed client/worker JSON, unknown frame types, partial lines, CRLF; client invalid daemon-protocol JSON returns error and keeps connection usable.
-- Line-length caps: oversized client line returns `line too long` and closes only that connection; oversized worker stdout terminates the worker with `error` then `worker_exit` (`code: 1`) and `alive: false`, `pendingRequests: 0`.
+- Line-length caps: oversized client line returns `line too long` and closes only that connection; wrapper rejects oversized stdin lines before forwarding; oversized worker stdout terminates the worker with `error` then `worker_exit` (`code: 1`) and `alive: false`, `pendingRequests: 0`.
+- Daemon shutdown waits for session workers, force-kills SIGTERM-ignoring workers after 2 s, removes socket/lock, and flushes the log stream before exit.
 - Secret hygiene: daemon log does not contain env token values or prompt text.
 - Existing prototype behavior kept: first valid control response wins and broadcasts resolution; invalid/late responses ignored; `AskUserQuestion` and `request_user_dialog` forwarding; concurrent independent sessions; web API/token flow.
 
@@ -61,6 +63,12 @@ Status: **PASS** — completed on 2026-12-28 at the VS Code UI on the remote hos
 |---|---|---|
 | Extension sends `control_request` subtype `end_session` when the window reloads/closes; daemon forwarded it to the CLI, which exited (`code 143`) and cleared pending prompts | Daemon intercepts `end_session`, returns a success `control_response` to that client, and does not forward it to the worker (commit `6247c67`) | Unit/integration test added; manual reload/pending replay/kill checks re-run PASS |
 | Wrapper did not set offline env defaults; worker opened connections to `api.anthropic.com` | Wrapper exports `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_TELEMETRY`, `DISABLE_AUTOUPDATER` defaulting to `1` when unset (commit `9857173`) | Test added; manual verification of new worker env/sockets PASS |
+
+### Post-review minor hardening
+
+Fixed with tests: revive detaches lingering clients; late stderr from a terminated worker is ignored; per-connection pending id tracking is pruned on resolve/cancel; wrapper caps buffered stdin lines before forwarding; daemon shutdown waits for worker exit with SIGKILL fallback and flushes logs; nonexistent-binary wrapper test waits deterministically; duplicate ping branch and direct provider-map set removed; two-client replay coverage added.
+
+Intentionally deferred: PID-reuse false positive on stale lock (Spec §4.1 requires refusing a live pid) and incremental byte-length accounting for near-cap lines (performance optimization only; enforced cap still bounds memory).
 
 ### Recorded manual observations
 
