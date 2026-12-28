@@ -687,3 +687,42 @@ test('daemon exposes canonical session metadata and queries', async (t) => {
   c1.endInput();
   await c1.waitExit();
 });
+
+test('worker exit clears pending and initialized state and records workerExit', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response.response.session_state.session_id;
+  c1.send(userFrame('perm please'));
+  await c1.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'can_use_tool' && frame.request?.tool_name === 'Write',
+    5000,
+    'permission control request',
+  );
+
+  const raw = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw.close());
+  raw.send({ type: 'session_info', request_id: 'si-1', providerSessionId: providerId });
+  const before = await raw.waitFor((message) => message.type === 'session_info' && message.request_id === 'si-1', 5000, 'session_info before');
+  assert.equal(before.session.pendingRequests, 1);
+  assert.equal(before.session.initialized, true);
+
+  const pid = readState(stateFile).filter((item) => item.event === 'start')[0].pid;
+  process.kill(pid, 'SIGKILL');
+  await c1.waitExit();
+
+  raw.send({ type: 'session_info', request_id: 'si-2', providerSessionId: providerId });
+  const after = await raw.waitFor((message) => message.type === 'session_info' && message.request_id === 'si-2', 5000, 'session_info after');
+  assert.equal(after.session.alive, false);
+  assert.equal(after.session.initialized, false);
+  assert.equal(after.session.pendingRequests, 0);
+  assert.equal(after.session.workerExit.signal, 'SIGKILL');
+  assert.equal(after.session.workerExit.code, null);
+  assert.equal(typeof after.session.workerExit.at, 'number');
+});

@@ -63,20 +63,46 @@ export class Session {
   startWorker(spawnArgs = this.args) {
     this.workerExit = null;
     this.stdoutBuffer = '';
-    this.worker = spawn(this.realBinary, spawnArgs, {
+    const worker = spawn(this.realBinary, spawnArgs, {
       cwd: this.cwd,
       env: this.env,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
-    this.workerPid = this.worker.pid ?? null;
+    this.worker = worker;
+    this.workerPid = worker.pid ?? null;
     this.workerStartedAt = Date.now();
     this.alive = true;
     this.args = [...spawnArgs];
     this.daemon.log(`worker_start session=${this.id} pid=${this.workerPid} cwd=${this.cwd}`);
 
-    this.worker.stdout.setEncoding('utf8');
-    this.worker.stdout.on('data', (chunk) => this.handleWorkerStdout(chunk));
-    this.worker.stdout.on('end', () => {
+    let exited = false;
+    const finishWorker = (code, signal, errorMessage = null) => {
+      if (exited) return;
+      exited = true;
+      if (this.worker !== worker) return;
+      this.alive = false;
+      this.worker = null;
+      this.workerPid = null;
+      this.workerExit = { code, signal, at: Date.now() };
+      this.initialized = false;
+      this.initRequestIds.clear();
+      this.pending.clear();
+      this.stdoutBuffer = '';
+      for (const conn of this.clients.values()) {
+        if (conn.initRequestIds) conn.initRequestIds.clear();
+        if (conn.livePendingIds) conn.livePendingIds.clear();
+      }
+      if (errorMessage !== null) {
+        this.daemon.log(`worker_error session=${this.id} message=${JSON.stringify(String(errorMessage))}`);
+        this.broadcast({ type: 'error', message: `failed to start worker: ${errorMessage}` });
+      }
+      this.daemon.log(`worker_exit session=${this.id} code=${code} signal=${signal}`);
+      this.broadcast({ type: 'worker_exit', code, signal });
+    };
+
+    worker.stdout.setEncoding('utf8');
+    worker.stdout.on('data', (chunk) => this.handleWorkerStdout(chunk));
+    worker.stdout.on('end', () => {
       if (this.stdoutBuffer.trim()) {
         const remainder = this.stdoutBuffer;
         this.stdoutBuffer = '';
@@ -84,29 +110,21 @@ export class Session {
       }
     });
 
-    this.worker.stderr.setEncoding('utf8');
-    this.worker.stderr.on('data', (chunk) => {
+    worker.stderr.setEncoding('utf8');
+    worker.stderr.on('data', (chunk) => {
       this.stderrTail = (this.stderrTail + chunk).slice(-MAX_STDERR_TAIL);
       this.broadcast({ type: 'stderr', data: chunk });
     });
 
-    this.worker.on('error', (err) => {
-      this.daemon.log(`worker_error session=${this.id} message=${JSON.stringify(String(err.message))}`);
-      this.alive = false;
-      this.broadcast({ type: 'error', message: `failed to start worker: ${err.message}` });
-      this.broadcast({ type: 'worker_exit', code: 127, signal: null });
+    worker.on('error', (err) => {
+      finishWorker(127, null, err.message);
     });
 
-    this.worker.on('close', (code, signal) => {
-      if (!this.alive && this.worker === null) return;
-      this.alive = false;
-      this.worker = null;
-      this.workerExit = { code, signal, at: Date.now() };
-      this.daemon.log(`worker_exit session=${this.id} code=${code} signal=${signal}`);
-      this.broadcast({ type: 'worker_exit', code, signal });
+    worker.on('close', (code, signal) => {
+      finishWorker(code, signal);
     });
 
-    this.worker.stdin.on('error', (err) => {
+    worker.stdin.on('error', (err) => {
       if (err.code !== 'EPIPE') {
         this.daemon.log(`worker_stdin_error session=${this.id} code=${err.code || ''}`);
       }
