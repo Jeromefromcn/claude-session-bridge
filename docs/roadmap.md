@@ -54,7 +54,7 @@ implementation sessions can pick up one phase at a time.
 | Order | Phase | Depends on | Status |
 |---:|---|---|---|
 | 1 | Spec 1 — Core session bridge | — | Done — automated tests + manual real-extension verification recorded 2026-12-28 |
-| 2 | Spec 2 — Shared prompt/control-request handling | Spec 1 | Prototype exists; finalize semantics/tests |
+| 2 | Spec 2 — Shared prompt/control-request handling | Spec 1 | Automated tests pass 2026-12-28; manual real-extension verification pending |
 | 3 | Spec 3 — `/bgs` visibility command | Spec 1 (uses Spec 2 replay semantics) | Not started |
 | 4 | Spec 4 — Minimal mobile web UI/API | Spec 2, Spec 3 | Prototype exists; lacks `/bgs` filtering and scope tightening |
 | 5 | Spec 5 — Hardening, deployment and compatibility | Spec 1; integrate S2–S4 | Partially started (basic security/tests); deployment/restart policy pending |
@@ -127,22 +127,24 @@ response resolves the request for everyone.
   `test/web-api.test.mjs`
 
 **Must deliver:**
-- [ ] Store pending control requests per session (`can_use_tool`, `AskUserQuestion`,
+- [x] Store pending control requests per session (`can_use_tool`, `AskUserQuestion`,
   generic/unknown request handling); include raw request frame, type/subtype, request
   id, tool metadata needed by UIs.
-- [ ] Broadcast pending requests to all attached clients and replay unresolved requests to
+- [x] Broadcast pending requests to all attached clients and replay unresolved requests to
   newly attached/reconnected clients and to a session becoming `/bgs`-visible.
-- [ ] Validate responses: first valid response wins; duplicate/late/invalid responses are
+  (Spec 2 exposes the canonical active-pending store for web polling; `/bgs` visibility
+  filtering itself is Spec 3.)
+- [x] Validate responses: first valid response wins; duplicate/late/invalid responses are
   ignored or rejected using the captured response shapes; resolved state broadcast so
   other clients clear the prompt.
-- [ ] Permission semantics preserve `updatedInput` / `toolUseID`; `AskUserQuestion` returns
+- [x] Permission semantics preserve `updatedInput` / `toolUseID`; `AskUserQuestion` returns
   structured `updatedInput.answers` keyed by question text.
-- [ ] Handle `control_cancel_request`; pass through hook callbacks and other host control
+- [x] Handle `control_cancel_request`; pass through hook callbacks and other host control
   requests needed by the extension without breaking them.
-- [ ] Pending requests remain available while the worker is alive across extension
+- [x] Pending requests remain available while the worker is alive across extension
   disconnect; state loss on worker exit/daemon restart is defined and documented (no
   idle-timeout requirement).
-- [ ] Clear API/serialization shape for pending prompts consumed by Spec 4.
+- [x] Clear API/serialization shape for pending prompts consumed by Spec 4.
 
 **Acceptance references:** AC-4 (prompt behavior; extension visibility of prompts from
 Spec 1/3).
