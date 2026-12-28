@@ -1,5 +1,11 @@
 import { spawn } from 'node:child_process';
-import { PROTOCOL_VERSION, controlResponseMatches, parseCliArgs, parseJsonLine } from '../shared/protocol.mjs';
+import {
+  PROTOCOL_VERSION,
+  controlResponseMatches,
+  extractProviderSessionId,
+  parseCliArgs,
+  parseJsonLine,
+} from '../shared/protocol.mjs';
 
 const MAX_EVENTS = 10000;
 const MAX_PENDING = 2000;
@@ -204,12 +210,9 @@ export class Session {
     this.recordEvent('out', raw, frame);
 
     if (frame) {
-      const sessionId = frame.session_id || frame.sessionId;
-      if (typeof sessionId === 'string' && sessionId.length > 0 && sessionId !== this.providerSessionId) {
+      const sessionId = extractProviderSessionId(frame);
+      if (sessionId && sessionId !== this.providerSessionId) {
         this.daemon.bindProviderSession(this, sessionId);
-      }
-      if (typeof frame.session_state?.session_id === 'string') {
-        this.daemon.bindProviderSession(this, frame.session_state.session_id);
       }
       if (frame.type === 'control_response' && typeof frame.response?.request_id === 'string') {
         const requestId = frame.response.request_id;

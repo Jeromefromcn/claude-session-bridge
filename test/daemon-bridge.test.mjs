@@ -502,3 +502,37 @@ test('resume after worker death starts a replacement worker with --resume', asyn
   c2.endInput();
   await c2.waitExit();
 });
+
+test('blank session reattaches by provider id from initialize response', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response?.response?.session_state?.session_id;
+  assert.ok(typeof providerId === 'string' && providerId.length > 0, 'init response must carry provider session id');
+
+  c1.endInput();
+  await c1.waitExit();
+  await delay(100);
+
+  const c2 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--resume', providerId] });
+  t.after(() => c2.kill());
+  await initializeClient(c2, 'init-2');
+  c2.send(userFrame('pid'));
+  const result = await c2.waitFor(
+    (frame) => frame.type === 'result' && String(frame.result).startsWith('pid='),
+    5000,
+    'pid result',
+  );
+  const starts = readState(stateFile).filter((item) => item.event === 'start');
+  assert.equal(starts.length, 1);
+  assert.equal(result.result.match(/pid=(\d+)/)[1], String(starts[0].pid));
+  assert.match(daemon.readLog(), /reason=reattach/);
+  c2.endInput();
+  await c2.waitExit();
+});
