@@ -3,13 +3,13 @@ import {
   MAX_LINE_BYTES,
   PROTOCOL_VERSION,
   buildReviveArgs,
-  controlResponseMatches,
   extractProviderSessionId,
   parseJsonLine,
 } from '../shared/protocol.mjs';
 import {
   createPendingRecord,
   serializePendingPrompt,
+  validateControlResponse,
 } from '../shared/prompts.mjs';
 
 const MAX_EVENTS = 10000;
@@ -407,8 +407,7 @@ export class Session {
     this.recordEvent('in', raw, frame);
 
     if (frame.type === 'control_response' && typeof frame.response?.request_id === 'string') {
-      this.handleClientControlResponse(conn, raw, frame);
-      return;
+      return this.handleClientControlResponse(conn, raw, frame);
     }
 
     if (frame.type === 'control_request' && frame.request?.subtype === 'end_session') {
@@ -443,29 +442,33 @@ export class Session {
     const requestId = frame.response.request_id;
     const pending = this.pending.get(requestId);
     if (!pending) {
-      // Unknown ID: forward so the worker can produce the authoritative error.
-      this.writeToWorker(raw);
-      return;
+      this.daemon.log(`control_response_unknown session=${this.id} request=${requestId} client=${conn.id}`);
+      return { status: 'unknown' };
     }
     if (pending.canceled) {
       this.daemon.log(`control_response_canceled session=${this.id} request=${requestId} client=${conn.id}`);
-      return;
+      return { status: 'canceled' };
     }
     if (pending.resolved) {
       this.daemon.log(`control_response_ignored session=${this.id} request=${requestId} client=${conn.id}`);
-      return;
+      return { status: 'ignored' };
     }
-    if (!controlResponseMatches(pending, frame)) {
-      this.daemon.log(`control_response_invalid session=${this.id} request=${requestId} client=${conn.id}`);
-      return;
+    const result = validateControlResponse(pending, frame);
+    if (!result.valid) {
+      this.daemon.log(`control_response_invalid session=${this.id} request=${requestId} client=${conn.id} reason=${result.reason}`);
+      return { status: 'invalid', reason: result.reason };
     }
+    const resolvedBy = String(conn.id);
     pending.resolved = true;
     pending.resolvedAt = Date.now();
-    pending.resolvedBy = conn.id;
-    pending.response = frame;
+    pending.resolvedBy = resolvedBy;
+    pending.outcome = 'answered';
+    pending.response = result.frame;
     this.clearLivePending(requestId);
+    this.writeToWorker(JSON.stringify(result.frame));
+    this.broadcastPendingResolved(pending, 'answered', resolvedBy);
     this.daemon.log(`control_response_accepted session=${this.id} request=${requestId} subtype=${pending.subtype} client=${conn.id}`);
-    this.writeToWorker(raw);
+    return { status: 'accepted' };
   }
 
   stop() {

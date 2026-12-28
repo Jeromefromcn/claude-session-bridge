@@ -90,24 +90,6 @@ export function frameKind(frame) {
   return frame?.request?.subtype || frame?.subtype || frame?.type || 'unknown';
 }
 
-export function controlResponseMatches(pending, frame) {
-  if (!frame || frame.type !== 'control_response') return false;
-  const response = frame.response;
-  if (!response || typeof response !== 'object' || Array.isArray(response)) return false;
-  if (response.request_id !== pending.requestId) return false;
-  if (response.subtype === 'error') {
-    return typeof response.error === 'string' && response.error.length > 0;
-  }
-  if (response.subtype !== 'success') return false;
-  const payload = response.response;
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
-  const kind = pending.subtype;
-  if (kind === 'can_use_tool') {
-    return typeof payload.behavior === 'string' && (payload.behavior === 'allow' || payload.behavior === 'deny');
-  }
-  return true;
-}
-
 export function workerExitCode(code, signal) {
   if (typeof code === 'number') return code;
   if (!signal) return 1;

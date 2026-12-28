@@ -2023,3 +2023,180 @@ test('two clients attaching to a session with a pending request both get replay 
   c1.endInput();
   await c1.waitExit();
 });
+
+test('permission allow is canonicalized and invalid responses are never written', () => {
+  const { session, conn, writes, writtenToWorker, logLines } = makeCaptureSession();
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'p1',
+    request: { subtype: 'can_use_tool', tool_name: 'Write', tool_use_id: 'call-1', input: { file_path: '/tmp/a' } },
+  }));
+  writes.length = 0;
+
+  const allowFrame = { type: 'control_response', response: { subtype: 'success', request_id: 'p1', response: { behavior: 'allow' } } };
+  assert.deepEqual(session.handleClientControlResponse(conn, JSON.stringify(allowFrame), allowFrame), { status: 'accepted' });
+  assert.equal(writtenToWorker.length, 1);
+  const written = JSON.parse(writtenToWorker[0]);
+  assert.deepEqual(written.response.response.updatedInput, { file_path: '/tmp/a' });
+  assert.equal(written.response.response.toolUseID, 'call-1');
+  const resolved = writes.filter((message) => message.type === 'pending_resolved');
+  assert.equal(resolved.length, 1);
+  assert.equal(resolved[0].outcome, 'answered');
+  assert.equal(resolved[0].resolvedBy, '7');
+
+  const lateDeny = { type: 'control_response', response: { subtype: 'success', request_id: 'p1', response: { behavior: 'deny', message: 'too late' } } };
+  assert.deepEqual(session.handleClientControlResponse(conn, JSON.stringify(lateDeny), lateDeny), { status: 'ignored' });
+  assert.equal(writtenToWorker.length, 1);
+
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'p2',
+    request: { subtype: 'can_use_tool', tool_name: 'Write', tool_use_id: 'call-2', input: { file_path: '/tmp/b' } },
+  }));
+  const wrongTool = { type: 'control_response', response: { subtype: 'success', request_id: 'p2', response: { behavior: 'allow', toolUseID: 'wrong' } } };
+  const invalid = session.handleClientControlResponse(conn, JSON.stringify(wrongTool), wrongTool);
+  assert.equal(invalid.status, 'invalid');
+  assert.equal(typeof invalid.reason, 'string');
+  assert.equal(writtenToWorker.length, 1);
+
+  const validP2 = { type: 'control_response', response: { subtype: 'success', request_id: 'p2', response: { behavior: 'allow' } } };
+  assert.deepEqual(session.handleClientControlResponse(conn, JSON.stringify(validP2), validP2), { status: 'accepted' });
+  assert.equal(writtenToWorker.length, 2);
+
+  const unknown = { type: 'control_response', response: { subtype: 'success', request_id: 'nope', response: { behavior: 'allow' } } };
+  assert.deepEqual(session.handleClientControlResponse(conn, JSON.stringify(unknown), unknown), { status: 'unknown' });
+  assert.equal(writtenToWorker.length, 2);
+  assert.ok(logLines.some((line) => /control_response_unknown/.test(line) && line.includes('request=nope')));
+});
+
+test('AskUserQuestion accepts only structured answers and first valid response wins across clients', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  const parseFrame = (message) => {
+    if (message.type !== 'frame') return null;
+    try { return JSON.parse(message.frame); } catch { return null; }
+  };
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response.response.session_state.session_id;
+  c1.send(userFrame('question please'));
+  const request = await c1.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.tool_name === 'AskUserQuestion',
+    5000,
+    'AskUserQuestion request',
+  );
+  const requestId = request.request_id;
+
+  c1.send({
+    type: 'control_response',
+    response: {
+      subtype: 'success',
+      request_id: requestId,
+      response: { behavior: 'allow', updatedInput: { ...request.request.input, answers: { Nope: 'Red' } } },
+    },
+  });
+  await delay(100);
+  assert.equal(readState(stateFile).filter((item) => item.event === 'control_response' && item.requestId === requestId).length, 0);
+
+  const raw = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw.close());
+  raw.send({ type: 'session_info', request_id: 'si-1', providerSessionId: providerId });
+  const info = await raw.waitFor((message) => message.type === 'session_info' && message.request_id === 'si-1', 5000, 'session_info pending');
+  assert.equal(info.session.pendingRequests, 1);
+
+  raw.send({
+    type: 'attach',
+    protocol: 2,
+    realBinary: fakeWorkerPath,
+    args: ['--resume', providerId],
+    cwd: repoRoot,
+    env: { FAKE_STATE_FILE: stateFile },
+  });
+  await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'raw attach_ok');
+  raw.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-raw')) });
+  await raw.waitFor((message) => {
+    const frame = parseFrame(message);
+    return frame?.type === 'control_response' && frame.response?.request_id === 'init-raw';
+  }, 5000, 'raw init response');
+
+  c1.send({
+    type: 'control_response',
+    response: {
+      subtype: 'success',
+      request_id: requestId,
+      response: {
+        behavior: 'allow',
+        updatedInput: { ...request.request.input, answers: { 'Which?': 'Blue' } },
+        toolUseID: request.request.tool_use_id,
+      },
+    },
+  });
+  await c1.waitFor((frame) => frame.type === 'result' && frame.result === 'answers:{"Which?":"Blue"}', 5000, 'question result');
+  const resolved = await raw.waitFor((message) => message.type === 'pending_resolved' && message.requestId === requestId, 5000, 'pending_resolved');
+  assert.equal(resolved.outcome, 'answered');
+
+  const c2 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--resume', providerId] });
+  t.after(() => c2.kill());
+  await initializeClient(c2, 'init-2');
+  c2.send({
+    type: 'control_response',
+    response: {
+      subtype: 'success',
+      request_id: requestId,
+      response: {
+        behavior: 'allow',
+        updatedInput: { ...request.request.input, answers: { 'Which?': 'Red' } },
+        toolUseID: request.request.tool_use_id,
+      },
+    },
+  });
+  await delay(150);
+  const responses = readState(stateFile).filter((item) => item.event === 'control_response' && item.requestId === requestId);
+  assert.equal(responses.length, 1);
+});
+
+test('permission deny and error response shapes reach the worker', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  await initializeClient(c1, 'init-1');
+
+  c1.send(userFrame('perm please'));
+  const first = await c1.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'can_use_tool' && frame.request?.tool_name === 'Write',
+    5000,
+    'first permission request',
+  );
+  c1.send({
+    type: 'control_response',
+    response: { subtype: 'success', request_id: first.request_id, response: { behavior: 'deny', message: 'no', interrupt: false } },
+  });
+  await c1.waitFor((frame) => frame.type === 'result' && frame.result === 'perm:deny', 5000, 'deny result');
+  const denyRecord = readState(stateFile).find((item) => item.event === 'control_response' && item.requestId === first.request_id);
+  assert.equal(denyRecord.payload.toolUseID, 'fake-tool-use');
+  assert.equal(denyRecord.payload.message, 'no');
+
+  c1.send(userFrame('perm please'));
+  const second = await c1.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request_id !== first.request_id && frame.request?.tool_name === 'Write',
+    5000,
+    'second permission request',
+  );
+  c1.send({
+    type: 'control_response',
+    response: { subtype: 'error', request_id: second.request_id, error: 'boom' },
+  });
+  await c1.waitFor((frame) => frame.type === 'result' && frame.result === 'perm error:boom', 5000, 'error result');
+  const errorRecord = readState(stateFile).find((item) => item.event === 'control_response' && item.requestId === second.request_id);
+  assert.equal(errorRecord.subtype, 'error');
+});
