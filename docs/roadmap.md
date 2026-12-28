@@ -13,9 +13,20 @@ implementation sessions can pick up one phase at a time.
 
 - Implement one phase/spec at a time, in dependency order unless a phase notes that it
   can run in parallel.
-- Before coding a phase, write or refine its design/spec (e.g. under
-  `docs/superpowers/specs/`) and its implementation plan from the current
-  `docs/requirements.md` plus this roadmap; update the phase status below when done.
+- Work each phase through these gates in order; do not skip ahead:
+  1. Brainstorm with the user (`superpowers:brainstorming`) from
+     `docs/requirements.md`, this roadmap, and relevant `spike/` evidence; discuss
+     approaches and let the user pick one before writing any design document.
+  2. Write the design doc under `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`
+     and wait for explicit user approval. Do not write an implementation plan or
+     production code before that approval.
+  3. After design approval, write the plan under
+     `docs/superpowers/plans/YYYY-MM-DD-<topic>.md` (`superpowers:writing-plans`), then
+     wait for user review and confirmation of the execution approach.
+  4. Implement with TDD (`superpowers:test-driven-development`), then update the phase
+     status below when done.
+- Unapproved drafts (marked draft/pending approval, or with no recorded user approval)
+  are not authorized work; do not implement from them.
 - Follow the repo constraints in `CLAUDE.md` and `docs/requirements.md` section 6:
   official VS Code extension UI only, no extension bundle patches, wrapper via
   `claudeCode.claudeProcessWrapper`, no Anthropic account/services, no secrets in repo

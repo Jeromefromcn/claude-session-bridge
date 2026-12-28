@@ -52,16 +52,16 @@ Key mechanics:
 
 ## Phase workflow (mandatory)
 
-Work is phased; follow `docs/roadmap.md` (formal) and the archived spike plan in `spike/design.md`.
+Work is phased; follow `docs/roadmap.md` (formal); `spike/design.md` is archived evidence only. This workflow applies whenever asked to design, implement, or "start" a spec or phase.
 
-When asked to implement a spec or phase:
-
-1. Read `docs/requirements.md`, `docs/roadmap.md`, the phase section, and relevant `spike/` evidence.
-2. Write or refine the design doc under `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`: approaches considered, decisions, scope, test plan. Present the approach and any unresolved decisions to the user and **wait for explicit approval**. Do not write the implementation plan or modify production code before approval.
-3. After approval, write the plan under `docs/superpowers/plans/YYYY-MM-DD-<topic>.md` and confirm the execution approach if the user has not specified one.
-4. Implement with TDD (`superpowers:test-driven-development` as appropriate), run the full test suite, update roadmap checkboxes/status honestly, and update the handoff/notes.
-5. Do not silently settle roadmap open decisions: propose a choice with reasoning and record it in the spec.
-6. Do not commit to `main` unless instructed.
+1. **Recon.** Read `docs/requirements.md`, `docs/roadmap.md`, the phase section, relevant `spike/` evidence, and the existing code for the area.
+2. **Brainstorm first — no design or plan files yet.** Invoke `superpowers:brainstorming`. Discuss goals, constraints, and 2–3 concrete approaches with the user; get the user's chosen approach in conversation. Do not create a spec/design/plan document before that choice.
+3. **Design doc — approval gate.** Write the design under `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md` (intent, goals/non-goals, approaches considered and chosen, decisions, scope, test plan). Present it and **wait for explicit user approval**. Record `Status: approved` (with date) only after the user explicitly approves; until then it is a draft and not a work order. Do not write the implementation plan or modify production code before approval.
+4. **Plan — after approval only.** Once the design is approved, invoke `superpowers:writing-plans` and write `docs/superpowers/plans/YYYY-MM-DD-<topic>.md`. Present the plan and wait for the user to review it and confirm the execution approach (e.g. subagent-driven vs inline) before touching production code.
+5. **Implement with TDD.** Invoke `superpowers:test-driven-development`: failing test first, confirm it fails, minimal implementation, full suite green, refactor. Run the full test suite, update roadmap checkboxes/status honestly, and update the handoff/notes.
+6. **Unconfirmed documents are inert.** A design or plan marked draft/pending approval, or lacking recorded user approval, must not be used as an approved design or to start implementation. If you find one, tell the user and restart from the appropriate gate (brainstorming or design approval).
+7. Do not silently settle roadmap open decisions: propose a choice with reasoning and record it in the spec.
+8. Do not commit to `main` unless instructed.
 
 Testing: `npm test` runs both formal and spike tests; formal only is `node --test test/*.test.mjs`; spike/capture tests are `npm run test:spike`.
 
