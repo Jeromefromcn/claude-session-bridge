@@ -61,7 +61,7 @@ Status: **PASS** — completed at the VS Code UI on the remote host on 2026-12-2
 
 ### Notes and intentional deferrals
 
-- Daemon restart loss of in-memory pending prompts was observed directly when the daemon was restarted after the fix (sessions/pending cleared, matching the documented lifetime in the design).
+- Pending prompts are in-memory only: no persistence is added, pending clears on worker exit, and loss on daemon restart was observed directly when the daemon was restarted after the fix (sessions/pending cleared, matching the documented lifetime in the design).
 - `request_user_dialog` was not triggered from the real extension UI; its passthrough behavior is covered by the fake-worker integration test and design decision A1.
 - No secrets or prompt payloads were written to daemon logs; only session/request/client ids and subtypes were inspected.
 

@@ -395,11 +395,15 @@ code remains in its existing paths as existing assets for Spec 1–4.
    transcript is retained.)
 3. **Version support:** Which extension/CLI versions must be supported, and what is the
    upgrade/compatibility policy?
-4. **Prompt scope:** Confirm web UI only answers permission and `AskUserQuestion`; should
-   `request_user_dialog` or other control requests be shown/answered or deferred?
+4. **Prompt scope:** **Resolved (Spec 2, 2026-12-28):** web UI answers only permission
+   and `AskUserQuestion`; `request_user_dialog`, `hook_callback`, `mcp_message`, and
+   unknown control requests stay extension-answerable only (Spec 2 design §5.1 A1).
 5. **History scope:** Full transcript vs. recent history? Pagination/limits?
-6. **Concurrency/access:** Can multiple extension windows or multiple mobile viewers
-   attach to the same session? Who may answer prompts (first valid response)?
+6. **Concurrency/access:** **Resolved (Spec 2, 2026-12-28):** multiple extension windows
+   and web clients may attach to the same session; any authorized client may answer
+   prompts, first valid response wins, and later/duplicate/invalid/canceled/unknown
+   responses are ignored or rejected (Spec 2 design §5.2 B1). Visibility gating remains
+   Spec 3.
 7. **Session lifecycle APIs:** Confirm web UI has no stop/interrupt/delete controls and
    `/bgs` off is hide-only. Current assumption: mobile may view, answer prompts, and
    exchange messages; no extra lifecycle controls.
