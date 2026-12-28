@@ -43,7 +43,7 @@ implementation sessions can pick up one phase at a time.
 
 ## Phase progress
 
-- [ ] Spec 1 — Core session bridge
+- [x] Spec 1 — Core session bridge
 - [ ] Spec 2 — Shared prompt/control-request handling
 - [ ] Spec 3 — `/bgs` visibility command
 - [ ] Spec 4 — Minimal mobile web UI/API
@@ -53,7 +53,7 @@ implementation sessions can pick up one phase at a time.
 
 | Order | Phase | Depends on | Status |
 |---:|---|---|---|
-| 1 | Spec 1 — Core session bridge | — | Prototype exists; hardening/real-UI verification pending |
+| 1 | Spec 1 — Core session bridge | — | Done — automated tests + manual real-extension verification recorded 2026-12-28 |
 | 2 | Spec 2 — Shared prompt/control-request handling | Spec 1 | Prototype exists; finalize semantics/tests |
 | 3 | Spec 3 — `/bgs` visibility command | Spec 1 (uses Spec 2 replay semantics) | Not started |
 | 4 | Spec 4 — Minimal mobile web UI/API | Spec 2, Spec 3 | Prototype exists; lacks `/bgs` filtering and scope tightening |
@@ -82,21 +82,21 @@ context and pending state intact.
 - `spike/src/drive-cli.mjs` for probing the real CLI
 
 **Must deliver:**
-- [ ] Wrapper preserves existing direnv behavior (`~/.claude/direnv-load.sh`) and
+- [x] Wrapper preserves existing direnv behavior (`~/.claude/direnv-load.sh`) and
   binary/argv fallback semantics; works as `wrapper <real-claude-binary> <args...>`.
-- [ ] Daemon session registry and one canonical CLI worker per session; session metadata
+- [x] Daemon session registry and one canonical CLI worker per session; session metadata
   (ids, cwd, pid/alive status, pending requests, visibility flag placeholder) exposed
   to clients; multiple concurrent sessions/workspaces.
-- [ ] New session through extension-shaped stream-json: initialize handshake, `system/init`
+- [x] New session through extension-shaped stream-json: initialize handshake, `system/init`
   provider session id capture, user turns, streaming assistant/tool/hook frames.
-- [ ] Disconnect survival: extension wrapper/host disconnect or laptop sleep does not stop
+- [x] Disconnect survival: extension wrapper/host disconnect or laptop sleep does not stop
   the worker or in-flight turn; worker exits and resume policy documented/implemented.
-- [ ] Reattach: `--resume <provider-session-id>` attaches to the live daemon session with
+- [x] Reattach: `--resume <provider-session-id>` attaches to the live daemon session with
   no second worker and no `session_held_by_background`; forwards reinitialize and
   replays unresolved pending state (defined with Spec 2).
-- [ ] Protocol robustness: unknown/extra frames pass through without crashing; stream
+- [x] Protocol robustness: unknown/extra frames pass through without crashing; stream
   framing/NDJSON errors do not corrupt streams.
-- [ ] Real-extension click-through verification of new chat, disconnect/reconnect, and
+- [x] Real-extension click-through verification of new chat, disconnect/reconnect, and
   resume (manual steps documented in `spike/handoff.md`).
 
 **Acceptance references:** AC-1, AC-2, AC-3, AC-8 (daemon behavior); real extension UI
