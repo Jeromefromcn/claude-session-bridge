@@ -6,7 +6,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `claude-session-bridge` keeps the **official Claude Code VS Code extension** as the desktop UI while a local daemon owns the actual Claude Code session, so sessions survive extension/VS Code disconnects and a minimal phone-first web UI can view history, answer permission/`AskUserQuestion` prompts, and send follow-up messages.
 
-Status: Phase 0 capture complete via probe harness; minimal daemon + bridge wrapper + phone-first web UI prototype implemented with tests (`node --test test/*.test.mjs`). Real-extension UI click-through remains manual (see `docs/handoff.md`). Layout: `bin/` (wrappers), `src/daemon/` + `src/wrapper/` + `src/shared/` + `src/spike/`, `web/index.html`, `test/`, `docs/`.
+Status: Phase 0 capture complete via probe harness; minimal daemon + bridge wrapper + phone-first web UI prototype implemented with tests (`npm test` / `node --test test/*.test.mjs spike/test/*.test.mjs`). Real-extension UI click-through remains manual (see `spike/handoff.md`). Layout: `bin/` (bridge wrapper), `src/daemon/` + `src/wrapper/` + `src/shared/`, `web/index.html`, `test/` (bridge/prototype tests), `docs/` (formal), `spike/` (archived Phase 0 docs, capture tooling, and its tests).
+
+## Formal vs spike
+
+- Formal work lives in `docs/`: `requirements.md`, `roadmap.md`, `superpowers/specs/`, `superpowers/plans/`. New spec/design/plan documents always go under `docs/superpowers/`, never `spike/`.
+- `spike/` is archived Phase 0 material only (findings, capture evidence, capture tooling and its tests, prototype handoff). Do not build formal features there or mix spike tooling into formal paths.
+- Prototype bridge code (`bin/csb-wrapper.sh`, `src/daemon/`, `src/wrapper/`, `src/shared/`, `web/`, `test/daemon-bridge.test.mjs`, `test/web-api.test.mjs`, `test/fixtures/fake-worker-cli.mjs`) stays in place as the existing asset for Spec 1–4.
+- Roadmap uses Spec 1–5; the Phase 0–3 labels in `spike/design.md` are historical evidence only.
 
 ## Hard constraints
 
@@ -43,16 +50,22 @@ Key mechanics:
 - Control requests (`can_use_tool`, `request_user_dialog`, etc.) arrive as `control_request` frames and are answered with `control_response`; daemon broadcasts them to all clients, first valid response wins, resolution is broadcast.
 - Extension has no public API for externally owned sessions; the wrapper/daemon must emulate the extension-facing handshake on reattach without double-initializing the worker.
 
-## Development approach
+## Phase workflow (mandatory)
 
-Work is phased; follow `docs/design.md`:
+Work is phased; follow `docs/roadmap.md` (formal) and the archived spike plan in `spike/design.md`.
 
-- **Phase 0 (next step)**: capture real extension ↔ CLI protocol traffic with a pass-through logging wrapper before writing the bridge. Do not guess protocol details the capture can answer. Record findings in `docs/research-findings.md` or `docs/spike-capture-*.md`.
-- **Phase 1**: minimal daemon + wrapper (new session, disconnect survival, reattach).
-- **Phase 2**: prompts + mobile UI.
-- **Phase 3**: hardening, service setup, security.
+When asked to implement a spec or phase:
 
-Testing strategy (once code exists): unit/integration tests for daemon protocol, replay buffering, permission resolution, wrapper framing; end-to-end against the real extension; custom-router check; log redaction test.
+1. Read `docs/requirements.md`, `docs/roadmap.md`, the phase section, and relevant `spike/` evidence.
+2. Write or refine the design doc under `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`: approaches considered, decisions, scope, test plan. Present the approach and any unresolved decisions to the user and **wait for explicit approval**. Do not write the implementation plan or modify production code before approval.
+3. After approval, write the plan under `docs/superpowers/plans/YYYY-MM-DD-<topic>.md` and confirm the execution approach if the user has not specified one.
+4. Implement with TDD (`superpowers:test-driven-development` as appropriate), run the full test suite, update roadmap checkboxes/status honestly, and update the handoff/notes.
+5. Do not silently settle roadmap open decisions: propose a choice with reasoning and record it in the spec.
+6. Do not commit to `main` unless instructed.
+
+Testing: `npm test` runs both formal and spike tests; formal only is `node --test test/*.test.mjs`; spike/capture tests are `npm run test:spike`.
+
+Testing strategy: unit/integration tests for daemon protocol, replay buffering, permission resolution, wrapper framing; end-to-end against the real extension; custom-router check; log redaction test.
 
 ## Environment and safety
 
@@ -63,6 +76,10 @@ Testing strategy (once code exists): unit/integration tests for daemon protocol,
 ## Documentation map
 
 - `README.md` — goal, non-goals, decisions, architecture summary.
-- `docs/research-findings.md` — verified facts about extension, CLI, wrappers, protocol, evaluated alternatives.
-- `docs/design.md` — requirements, acceptance criteria, component responsibilities, phase plan, open questions.
-- `docs/handoff.md` — current state, environment notes, immediate next steps.
+- `docs/requirements.md` — formal requirements and scope.
+- `docs/roadmap.md` — phased spec roadmap.
+- `docs/superpowers/specs/` — per-spec design docs; `docs/superpowers/plans/` — implementation plans.
+- `spike/README.md` — index of archived Phase 0 spike documents.
+- `spike/research-findings.md` — verified facts about extension, CLI, wrappers, protocol, evaluated alternatives.
+- `spike/design.md` — archived spike requirements, acceptance criteria, architecture, open questions.
+- `spike/handoff.md` — prototype state, environment notes, manual verification steps.
