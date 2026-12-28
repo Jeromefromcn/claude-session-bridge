@@ -379,8 +379,8 @@ test('first valid control response wins and resolution is broadcast to all clien
 
   const c2 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--resume', sessionId] });
   t.after(() => c2.kill());
-  await c2.waitFor((frame) => frame.type === 'control_request' && frame.request_id === requestId, 5000, 'replayed pending request');
   await initializeClient(c2, 'init-2');
+  await c2.waitFor((frame) => frame.type === 'control_request' && frame.request_id === requestId, 5000, 'replayed pending request');
 
   // Invalid response must be ignored and not forwarded to the worker.
   c1.send({
@@ -907,4 +907,96 @@ test('spawn failure reports error and exits non-zero', async (t) => {
   c.endInput();
   const exit = await c.waitExit();
   assert.notEqual(exit.code, 0);
+});
+
+test('pending control request is replayed after reattach initialize response', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response.response.session_state.session_id;
+  c1.send(userFrame('perm please'));
+  const controlRequest = await c1.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'can_use_tool' && frame.request?.tool_name === 'Write',
+    5000,
+    'permission control request',
+  );
+  const requestId = controlRequest.request_id;
+
+  const c2 = new ProtocolClient(daemon.socketPath);
+  t.after(() => c2.close());
+  c2.send({
+    type: 'attach',
+    protocol: 2,
+    realBinary: fakeWorkerPath,
+    args: ['--resume', providerId],
+    cwd: repoRoot,
+    env: { FAKE_STATE_FILE: stateFile },
+  });
+  await c2.waitFor((message) => message.type === 'attach_ok', 5000, 'attach_ok');
+  await delay(150);
+  const parseFrameMessage = (message) => {
+    if (message.type !== 'frame') return null;
+    try { return JSON.parse(message.frame); } catch { return null; }
+  };
+  const beforeInit = c2.messages.some((message) => {
+    const frame = parseFrameMessage(message);
+    return frame?.type === 'control_request' && frame.request_id === requestId;
+  });
+  assert.equal(beforeInit, false, 'pending control request must not replay before initialize response');
+
+  c2.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-raw-2')) });
+  await c2.waitFor((message) => {
+    const frame = parseFrameMessage(message);
+    return frame?.type === 'control_response' && frame.response?.request_id === 'init-raw-2';
+  }, 5000, 'init response on raw client');
+  await c2.waitFor((message) => {
+    const frame = parseFrameMessage(message);
+    return frame?.type === 'control_request' && frame.request_id === requestId;
+  }, 5000, 'replayed pending control request');
+
+  const initIndex = c2.messages.findIndex((message) => {
+    const frame = parseFrameMessage(message);
+    return frame?.type === 'control_response' && frame.response?.request_id === 'init-raw-2';
+  });
+  const pendingIndexes = c2.messages
+    .map((message, index) => ({ frame: parseFrameMessage(message), index }))
+    .filter(({ frame }) => frame?.type === 'control_request' && frame.request_id === requestId)
+    .map(({ index }) => index);
+  assert.equal(pendingIndexes.length, 1, 'pending request must be replayed exactly once');
+  assert.ok(initIndex < pendingIndexes[0], 'initialize response must precede pending replay');
+
+  c1.send({
+    type: 'control_response',
+    response: {
+      subtype: 'success',
+      request_id: requestId,
+      response: {
+        behavior: 'allow',
+        updatedInput: controlRequest.request.input,
+        toolUseID: controlRequest.request.tool_use_id,
+      },
+    },
+  });
+  await c1.waitFor((frame) => isResult(frame, 'perm:allow'), 5000, 'resolution result');
+
+  c2.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-raw-3')) });
+  await c2.waitFor((message) => {
+    const frame = parseFrameMessage(message);
+    return frame?.type === 'control_response' && frame.response?.request_id === 'init-raw-3';
+  }, 5000, 'second init response on raw client');
+  await delay(150);
+  const replayCount = c2.messages
+    .map(parseFrameMessage)
+    .filter((frame) => frame?.type === 'control_request' && frame.request_id === requestId)
+    .length;
+  assert.equal(replayCount, 1, 'resolved request must not replay again');
+
+  c1.endInput();
+  await c1.waitExit();
 });

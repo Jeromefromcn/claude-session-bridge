@@ -149,6 +149,8 @@ export class Session {
       this.send(conn, { type: 'error', message: 'session worker is not running' });
       return false;
     }
+    conn.initRequestIds = new Set();
+    conn.livePendingIds = new Set();
     this.clients.set(conn.id, conn);
     this.attachedAt = Date.now();
     this.updatedAt = this.attachedAt;
@@ -159,11 +161,6 @@ export class Session {
       protocol: PROTOCOL_VERSION,
       session: this.metadata(),
     });
-    for (const pending of this.pending.values()) {
-      if (!pending.resolved && !pending.canceled) {
-        this.send(conn, { type: 'frame', frame: pending.raw });
-      }
-    }
     this.daemon.log(`client_attach session=${this.id} client=${conn.id} clients=${this.clients.size}`);
     return true;
   }
@@ -196,6 +193,33 @@ export class Session {
 
   broadcastRawFrame(raw) {
     this.broadcast({ type: 'frame', frame: raw });
+  }
+
+  deliverWorkerFrame(raw, frame) {
+    const encoded = `${JSON.stringify({ type: 'frame', frame: raw })}\n`;
+    const isControlRequest = frame?.type === 'control_request' && typeof frame.request_id === 'string';
+    const initResponseId = frame?.type === 'control_response' && typeof frame.response?.request_id === 'string'
+      ? frame.response.request_id
+      : null;
+    for (const conn of this.clients.values()) {
+      if (!conn.socket || conn.socket.destroyed || !conn.socket.writable) continue;
+      try {
+        conn.socket.write(encoded);
+      } catch {
+        continue;
+      }
+      if (isControlRequest) {
+        if (!conn.livePendingIds) conn.livePendingIds = new Set();
+        conn.livePendingIds.add(frame.request_id);
+      }
+      if (initResponseId !== null && conn.initRequestIds && conn.initRequestIds.delete(initResponseId)) {
+        for (const pending of this.pending.values()) {
+          if (pending.resolved || pending.canceled) continue;
+          if (conn.livePendingIds && conn.livePendingIds.has(pending.requestId)) continue;
+          this.send(conn, { type: 'frame', frame: pending.raw });
+        }
+      }
+    }
   }
 
   recordEvent(dir, raw, frame) {
@@ -270,7 +294,7 @@ export class Session {
       }
     }
 
-    this.broadcastRawFrame(raw);
+    this.deliverWorkerFrame(raw, frame);
   }
 
   writeToWorker(raw) {
@@ -301,7 +325,11 @@ export class Session {
       if (this.initialized) {
         this.daemon.log(`client_reinitialize session=${this.id} client=${conn.id}`);
       }
-      if (typeof frame.request_id === 'string') this.initRequestIds.add(frame.request_id);
+      if (typeof frame.request_id === 'string') {
+        this.initRequestIds.add(frame.request_id);
+        if (!conn.initRequestIds) conn.initRequestIds = new Set();
+        conn.initRequestIds.add(frame.request_id);
+      }
     }
 
     this.writeToWorker(raw);
