@@ -346,8 +346,6 @@ export class Daemon {
       conn.session.detach(conn);
       conn.session = null;
       conn.socket.end();
-    } else if (message.type === 'ping') {
-      this.send(conn, { type: 'pong' });
     } else {
       this.send(conn, { type: 'error', message: `unknown protocol message type: ${message.type}` });
     }
@@ -408,7 +406,7 @@ export class Daemon {
           providerSessionId: resumeId,
         });
         this.sessions.set(session.id, session);
-        if (resumeId) this.byProviderSession.set(resumeId, session);
+        this.bindProviderSession(session, resumeId);
         session.startWorker();
       }
     } else {
