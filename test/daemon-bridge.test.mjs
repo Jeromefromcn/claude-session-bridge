@@ -1474,3 +1474,34 @@ test('client end_session request is intercepted and not forwarded to the worker'
   c1.endInput();
   await c1.waitExit();
 });
+
+test('wrapper sets offline defaults for nonessential traffic, telemetry, and auto-update', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--setting-sources=local'],
+    env: {
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '',
+      DISABLE_TELEMETRY: '',
+      DISABLE_AUTOUPDATER: '',
+    },
+  });
+  t.after(() => c.kill());
+  await initializeClient(c, 'init-1');
+  c.send(userFrame('pid'));
+  await c.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'pid result');
+  const start = readState(stateFile).find((item) => item.event === 'start');
+  assert.deepEqual(start.envFlags, {
+    disableNonessentialTraffic: '1',
+    disableTelemetry: '1',
+    disableAutoupdater: '1',
+  });
+  c.endInput();
+  await c.waitExit();
+});

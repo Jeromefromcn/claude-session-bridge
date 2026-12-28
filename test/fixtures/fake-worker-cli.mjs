@@ -32,7 +32,17 @@ let requestCounter = 0;
 const pendingRequests = new Map();
 const messageHistory = [];
 
-record('start', { sessionId, resume: resumeId, args, envMarker: process.env.CSB_TEST_MARKER ?? null });
+record('start', {
+  sessionId,
+  resume: resumeId,
+  args,
+  envMarker: process.env.CSB_TEST_MARKER ?? null,
+  envFlags: {
+    disableNonessentialTraffic: process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ?? null,
+    disableTelemetry: process.env.DISABLE_TELEMETRY ?? null,
+    disableAutoupdater: process.env.DISABLE_AUTOUPDATER ?? null,
+  },
+});
 
 function writeFrame(frame) {
   process.stdout.write(JSON.stringify(frame) + '\n');
