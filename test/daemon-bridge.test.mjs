@@ -2379,3 +2379,84 @@ test('replayActivePending replays unresolved host requests only once', () => {
   assert.ok(session.pending.get('c1').canceled);
   assert.ok(session.pending.get('r1').resolved);
 });
+
+test('list_pending returns canonical views on attached and unattached connections', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response.response.session_state.session_id;
+  c1.send(userFrame('perm please'));
+  const request = await c1.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'can_use_tool' && frame.request?.tool_name === 'Write',
+    5000,
+    'permission control request',
+  );
+
+  const raw = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw.close());
+  raw.send({ type: 'session_info', request_id: 'si-1', providerSessionId: providerId });
+  const info = await raw.waitFor((message) => message.type === 'session_info' && message.request_id === 'si-1', 5000, 'session_info');
+  const sessionId = info.session.id;
+
+  raw.send({ type: 'list_pending', request_id: 'lp-1', sessionId });
+  const list = await raw.waitFor((message) => message.type === 'pending_list' && message.request_id === 'lp-1', 5000, 'pending_list');
+  assert.equal(list.sessionId, sessionId);
+  assert.equal(list.pending.length, 1);
+  const view = list.pending[0];
+  assert.equal(view.request_id, request.request_id);
+  assert.equal(view.type, 'control_request');
+  assert.equal(view.subtype, 'can_use_tool');
+  assert.equal(view.kind, 'permission');
+  assert.equal(view.answerable_in_web, true);
+  assert.equal(view.tool_name, 'Write');
+  assert.equal(view.tool_use_id, request.request.tool_use_id);
+  assert.deepEqual(view.input, request.request.input);
+  assert.equal(typeof view.created_at, 'string');
+  assert.ok(!Number.isNaN(Date.parse(view.created_at)));
+
+  raw.send({ type: 'list_pending', request_id: 'lp-2', providerSessionId: providerId });
+  const byProvider = await raw.waitFor((message) => message.type === 'pending_list' && message.request_id === 'lp-2', 5000, 'pending_list by provider id');
+  assert.equal(byProvider.sessionId, sessionId);
+  assert.deepEqual(byProvider.pending, list.pending);
+
+  raw.send({ type: 'list_pending', request_id: 'lp-404', sessionId: 'not-a-session' });
+  const missing = await raw.waitFor((message) => message.type === 'error' && message.request_id === 'lp-404', 5000, 'pending_list error');
+  assert.match(missing.message, /not found/);
+
+  raw.send({
+    type: 'attach',
+    protocol: 2,
+    realBinary: fakeWorkerPath,
+    args: ['--resume', providerId],
+    cwd: repoRoot,
+    env: { FAKE_STATE_FILE: stateFile },
+  });
+  await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'raw attach_ok');
+  raw.send({ type: 'list_pending', request_id: 'lp-attached', sessionId });
+  const attachedList = await raw.waitFor((message) => message.type === 'pending_list' && message.request_id === 'lp-attached', 5000, 'attached pending_list');
+  assert.equal(attachedList.pending.length, 1);
+
+  c1.send({
+    type: 'control_response',
+    response: {
+      subtype: 'success',
+      request_id: request.request_id,
+      response: {
+        behavior: 'allow',
+        updatedInput: request.request.input,
+        toolUseID: request.request.tool_use_id,
+      },
+    },
+  });
+  await c1.waitFor((frame) => frame.type === 'result' && frame.result === 'perm:allow', 5000, 'permission result');
+
+  raw.send({ type: 'list_pending', request_id: 'lp-3', sessionId });
+  const afterList = await raw.waitFor((message) => message.type === 'pending_list' && message.request_id === 'lp-3', 5000, 'pending_list after');
+  assert.deepEqual(afterList.pending, []);
+});

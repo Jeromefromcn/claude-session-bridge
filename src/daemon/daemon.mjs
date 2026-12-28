@@ -331,6 +331,31 @@ export class Daemon {
       return;
     }
 
+    if (message.type === 'list_pending') {
+      let session = null;
+      if (typeof message.sessionId === 'string') {
+        session = this.sessions.get(message.sessionId) || null;
+      }
+      if (!session && typeof message.providerSessionId === 'string') {
+        session = this.byProviderSession.get(message.providerSessionId) || null;
+      }
+      if (!session) {
+        this.send(conn, {
+          type: 'error',
+          message: 'session not found',
+          ...(message.request_id !== undefined ? { request_id: message.request_id } : {}),
+        });
+        return;
+      }
+      this.send(conn, {
+        type: 'pending_list',
+        request_id: message.request_id,
+        sessionId: session.id,
+        pending: session.pendingViews(),
+      });
+      return;
+    }
+
     if (!conn.session) {
       this.send(conn, { type: 'error', message: 'connection is not attached' });
       return;
