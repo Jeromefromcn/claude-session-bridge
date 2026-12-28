@@ -13,14 +13,14 @@
 
 | Command | Result | Notes |
 |---|---|---|
-| `node --test test/*.test.mjs` | **PASS** — 35 tests, 35 pass, 0 fail (exit 0) | Formal suite: `protocol.test.mjs` (6), `daemon-bridge.test.mjs` (25), `web-api.test.mjs` (4). |
-| `npm test` | **PASS** — 41 tests, 41 pass, 0 fail (exit 0) | Formal suite plus `spike/test/*.test.mjs` (6). |
+| `node --test test/*.test.mjs` | **PASS** — 37 tests, 37 pass, 0 fail (exit 0) | Formal suite: `protocol.test.mjs` (6), `daemon-bridge.test.mjs` (27), `web-api.test.mjs` (4). |
+| `npm test` | **PASS** — 43 tests, 43 pass, 0 fail (exit 0) | Formal suite plus `spike/test/*.test.mjs` (6). |
 
 ### Covered automated scenarios
 
 - Protocol v2 helpers: version bump, provider session id extraction from initialize/control frames, revive arg normalization, line-length env parsing.
 - Wrapper direnv sourcing and fallback to `claude` on `PATH` when `$1` is a flag; binary/argv preservation; offline env defaults (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_TELEMETRY=1`, `DISABLE_AUTOUPDATER=1`) when unset.
-- Single-instance daemon ownership: second daemon exits 0 with `daemon_already_running`; stale socket/lock recovery after SIGKILL; concurrent wrapper autostart yields one daemon and two workers; daemon outlives detached clients.
+- Single-instance daemon ownership: second daemon exits 0 with `daemon_already_running`; stale socket/lock recovery after SIGKILL; concurrent starts against a stale lock/socket leave exactly one owner (abstract instance lock plus ownership-checked lock file); concurrent wrapper autostart yields one daemon and two workers; daemon outlives detached clients.
 - New session streaming, disconnect survival, in-flight turn completion with no client, reattach to same worker without `session_held_by_background`.
 - Provider session id capture from the initialize response and blank-session reattach; `--session-id` sessions matched by provider id; unknown `--resume` creates a new session from transcript.
 - Canonical session metadata (`id`, `providerSessionId`, `cwd`, `pid`, `alive`, `initialized`, `attachedClients`, `pendingRequests`, `createdAt`, `updatedAt`, `bgsVisible: false`, `workerExit`), `list_sessions`/`session_info` on attached and unattached connections, `request_id` echo, protocol mismatch rejection, `attach_ok` metadata.
