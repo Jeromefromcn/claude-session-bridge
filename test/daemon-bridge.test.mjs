@@ -1794,3 +1794,40 @@ test('bridge rejects oversized stdin lines before forwarding', async (t) => {
   assert.match(c.stderr, /exceeded|too long/i);
   assert.equal(readState(stateFile).filter((item) => item.event === 'raw_line').length, 0);
 });
+
+test('daemon stop force-kills a SIGTERM-ignoring worker and flushes logs', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--setting-sources=local'],
+    env: { FAKE_IGNORE_SHUTDOWN: '1' },
+  });
+  t.after(() => c.kill());
+  await initializeClient(c, 'init-1');
+  await waitFor(() => readState(stateFile).some((item) => item.event === 'start'), 3000, 'worker start record');
+  const workerPid = readState(stateFile).find((item) => item.event === 'start').pid;
+  t.after(() => {
+    try { process.kill(workerPid, 'SIGKILL'); } catch { /* already gone */ }
+  });
+
+  const started = Date.now();
+  daemon.proc.kill('SIGTERM');
+  const exit = await new Promise((resolve) => daemon.proc.once('exit', (code, signal) => resolve({ code, signal })));
+  assert.equal(exit.code, 0);
+  assert.ok(Date.now() - started >= 1500, 'daemon should wait for the SIGKILL fallback');
+  await waitFor(() => {
+    try { process.kill(workerPid, 0); return false; } catch (err) { return err.code === 'ESRCH'; }
+  }, 3000, 'worker killed');
+  assert.equal(fs.existsSync(daemon.socketPath), false, 'socket removed');
+  assert.equal(fs.existsSync(`${daemon.socketPath}.lock`), false, 'lock removed');
+  const log = daemon.readLog();
+  assert.match(log, /signal=SIGTERM/);
+  assert.match(log, /daemon_stopping/);
+  assert.match(log, /worker_exit/);
+});

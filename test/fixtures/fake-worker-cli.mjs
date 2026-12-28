@@ -265,12 +265,15 @@ process.stdin.on('data', (chunk) => {
   }
 });
 
+const ignoreShutdown = process.env.FAKE_IGNORE_SHUTDOWN === '1';
+if (ignoreShutdown) setInterval(() => {}, 1000);
+
 process.stdin.on('end', () => {
   record('stdin_end');
-  process.exit(0);
+  if (!ignoreShutdown) process.exit(0);
 });
 
 process.on('SIGTERM', () => {
   record('sigterm');
-  process.exit(0);
+  if (!ignoreShutdown) process.exit(0);
 });

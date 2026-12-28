@@ -59,7 +59,7 @@ async function shutdown(signal) {
   log(`signal=${signal}`);
   if (webServer) await webServer.stop();
   await daemon.stop();
-  if (logStream) logStream.end();
+  if (logStream) await new Promise((resolve) => logStream.end(resolve));
   process.exit(0);
 }
 

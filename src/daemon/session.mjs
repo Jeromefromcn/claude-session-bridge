@@ -440,13 +440,21 @@ export class Session {
     }
     this.clients.clear();
     this.pending.clear();
-    if (this.worker && this.alive) {
-      this.alive = false;
-      try { this.worker.kill('SIGTERM'); } catch { /* already gone */ }
-      const worker = this.worker;
-      setTimeout(() => {
-        try { if (worker && !worker.killed) worker.kill('SIGKILL'); } catch { /* ignore */ }
-      }, 2000).unref();
-    }
+    if (!this.worker || !this.alive) return Promise.resolve();
+    this.alive = false;
+    const worker = this.worker;
+    try { worker.kill('SIGTERM'); } catch { /* already gone */ }
+    if (worker.exitCode !== null || worker.signalCode !== null) return Promise.resolve();
+    return new Promise((resolve) => {
+      const killTimer = setTimeout(() => {
+        try {
+          if (worker.exitCode === null && worker.signalCode === null) worker.kill('SIGKILL');
+        } catch { /* ignore */ }
+      }, 2000);
+      worker.once('close', () => {
+        clearTimeout(killTimer);
+        resolve();
+      });
+    });
   }
 }

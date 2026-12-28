@@ -437,7 +437,11 @@ export class Daemon {
     if (this.shuttingDown) return;
     this.shuttingDown = true;
     this.log('daemon_stopping');
-    for (const session of this.sessions.values()) session.stop();
+    const sessionStops = [];
+    for (const session of this.sessions.values()) {
+      const stopping = session.stop();
+      if (stopping && typeof stopping.then === 'function') sessionStops.push(stopping);
+    }
     for (const conn of this.connections) {
       try { conn.socket.destroy(); } catch { /* ignore */ }
     }
@@ -445,6 +449,7 @@ export class Daemon {
     if (this.server) {
       await new Promise((resolve) => this.server.close(() => resolve()));
     }
+    await Promise.all(sessionStops);
     if (this.boundSocket) {
       this.boundSocket = false;
       try {
