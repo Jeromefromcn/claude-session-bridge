@@ -76,7 +76,10 @@ cat ~/.local/state/claude-session-bridge/web-token
 
 ## Documentation
 
+- [docs/requirements.md](docs/requirements.md) — current requirements, scope, `/bgs` semantics, and open questions
+- [docs/roadmap.md](docs/roadmap.md) — phased spec breakdown for implementation sessions
 - [docs/research-findings.md](docs/research-findings.md) — verified facts about the extension, CLI, `/bg`, wrappers, and protocol
+- [docs/spike-capture-evidence.md](docs/spike-capture-evidence.md) — sanitized Phase 0 capture evidence (raw captures removed)
 - [docs/spike-capture-protocol.md](docs/spike-capture-protocol.md) — Phase 0 capture setup, frame sequences, control-request shapes, resume/reinitialize findings
 - [docs/design.md](docs/design.md) — requirements, acceptance criteria, architecture, spike plan, open questions
 - [docs/handoff.md](docs/handoff.md) — current state and next steps for the next implementation session

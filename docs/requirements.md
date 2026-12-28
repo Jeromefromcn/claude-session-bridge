@@ -1,0 +1,462 @@
+# Requirements Analysis and Scope Definition
+
+Status: **DRAFT — updated after requirements review (2026-12-28), still for review**
+Date: 2026-12-26
+Updated: 2026-12-28
+Project: `claude-session-bridge`
+
+> This document defines the formal requirements and scope for the project. The existing
+> daemon/wrapper/web prototype was built during Phase 0 research and is **spike evidence
+> only**; it is not a commitment to the final implementation.
+>
+> Revision note (2026-12-28): the `/bg` framing was clarified and replaced by a
+> bridge-specific `/bgs` command. `/bgs` toggles per-session visibility in the
+> self-hosted web UI; it does **not** transfer session ownership to the built-in
+> Claude Code background daemon or change the official CLI `/bg` behavior.
+
+## 1. Purpose
+
+Define what the project must deliver, what it explicitly will not deliver, and the
+constraints and open questions that must be resolved before architecture design and
+implementation begin.
+
+## 2. Background and problem statement
+
+The official Claude Code VS Code extension is the user's desktop chat UI. On the remote
+Linux host it launches one local Claude Code CLI subprocess per chat and communicates
+with it over stdio using newline-delimited stream-json frames. With VS Code Remote, the
+extension host and CLI process live on the remote host. Sleeping the laptop or losing
+the VS Code window connection therefore does not by itself kill a remote session, as
+long as the remote process is not terminated. However, closing/reloading the extension
+host can end or strand an in-progress session, and prompts can only be answered in the
+desktop UI.
+
+The user wants:
+
+- the official VS Code extension to remain the desktop UI, with sessions continuing to
+  run on the remote host while the laptop sleeps or VS Code is disconnected;
+- a `/bgs` command typed in the VS Code chat to toggle, per session, whether that
+  session is visible and interactive in a self-hosted web/mobile UI;
+- when the laptop wakes and VS Code reconnects to the remote host, reattach to the same
+  session and see any still-pending permission/`AskUserQuestion` prompts;
+- a minimal phone-first web UI for `/bgs`-visible sessions that can view
+  sessions/history, answer permission and `AskUserQuestion` prompts, and exchange
+  follow-up messages;
+- all model traffic to go through the local Claude Code harness and the user's custom
+  Anthropic-compatible router, with no dependency on Anthropic accounts or services.
+
+**Deliberate divergence from original `/bg`:** the original Claude Code `/bg`
+(`/background`) is a TUI-only command that moves a conversation into the built-in
+background session / agent-view system (`claude agents`, `claude attach`). It cannot be
+attached to the official VS Code extension and cannot be answered from a custom remote
+UI. This project instead implements `/bgs` as a bridge-specific visibility toggle: the
+extension remains the primary client and owner of the conversation experience, while
+`/bgs` exposes or hides the live session in the self-hosted web UI. Original `/bg`
+behavior and commands are left unchanged.
+
+## 3. Users and stakeholders
+
+- **Primary user (self-hosting operator):** a single technical user who runs VS Code
+  Remote on a Linux host and a local Anthropic-compatible model router, and occasionally
+  uses a phone to monitor or answer prompts.
+- **Maintainer:** the same user (and future maintainers) responsible for upgrades,
+  service operation, and security.
+- **Non-users / out of scope:** teams, multi-tenant hosted users, public internet users.
+
+## 4. Goals
+
+- G1: Preserve the official VS Code extension chat panel as the desktop experience.
+- G2: Keep remote sessions running across laptop sleep, VS Code disconnects, and
+  extension reloads until the user explicitly ends them; daemon/wrapper termination
+  must not kill an otherwise live remote session.
+- G3: Reattach/resume the same session from the extension with prior context intact and
+  no competing CLI processes or session-held conflicts; replay unresolved prompts after
+  reconnect.
+- G4: Provide a `/bgs` command in the VS Code chat that toggles per-session visibility
+  in the self-hosted web UI without affecting extension ownership, session lifetime, or
+  transcript.
+- G5: Provide one shared source of truth for pending permission and `AskUserQuestion`
+  prompts between the extension and the web UI for `/bgs`-visible sessions.
+- G6: Provide a minimal, secure, phone-first companion web UI for `/bgs`-visible
+  sessions: view session list/history, answer prompts, and exchange messages only.
+- G7: Operate fully locally with the local Claude Code harness and custom router; no
+  Anthropic account/services dependencies.
+
+## 5. Scope
+
+### 5.1 In scope (MVP target, subject to review)
+
+- **Target platform:** Linux host running the official VS Code remote server, Node.js
+  runtime supplied by the host, one local OS user.
+- **Extension integration:** use the extension's `claudeCode.claudeProcessWrapper` hook;
+  preserve the existing direnv-loading behavior and existing binary/flag fallback
+  semantics; inject and intercept the `/bgs` command through the extension-compatible
+  stream-json protocol without patching the extension.
+- **Session ownership:** a local user-owned daemon that owns canonical Claude Code CLI
+  worker processes per session, keeps them alive independently of extension wrappers
+  and web clients, and tracks session metadata (including `/bgs` visibility), pending
+  control requests, and history. The bridge must not terminate a remote session merely
+  because the laptop sleeps, the VS Code window disconnects, or the wrapper exits.
+- **Session lifecycle:** create new sessions from the extension; continue a turn after
+  the extension disconnects; reattach/resume a live daemon session when the extension
+  reopens the conversation; define recovery behavior when a worker is no longer alive.
+- **`/bgs` visibility toggle:** a per-session toggle typed in the VS Code chat
+  (`/bgs`, with optional `on`/`off`) that shows/hides the session in the self-hosted web
+  UI. Entering `/bgs` makes the session visible and answerable from the web UI; exiting
+  `/bgs` only hides it from the web UI. It must not stop the worker, cancel turns,
+  resolve prompts, delete transcripts, or disturb the VS Code conversation. The session
+  can be entered and exited repeatedly.
+- **Protocol bridging:** stream-json NDJSON over stdio between extension and wrapper;
+  an internal local IPC protocol between wrapper and daemon; forwarding of normal
+  stream frames and control requests; support for the extension's hook callbacks needed
+  by its UI (e.g. file save/baseline hooks), while web clients only answer permission
+  and `AskUserQuestion` prompts and exchange normal messages.
+- **Prompts:** display and answer permission requests (`can_use_tool`) and
+  `AskUserQuestion` in both extension and web UI for `/bgs`-visible sessions; first
+  valid response wins; resolution/state is shared; pending prompts are preserved across
+  extension disconnects and replayed to a reattached client or a newly `/bgs`-enabled
+  session view. Prompts of `/bgs`-hidden sessions remain answerable in the extension
+  and are not exposed to the web UI.
+- **Mobile/web UI:** minimal phone-first web UI served by the daemon, limited to the
+  list of `/bgs`-visible sessions, message history, answering
+  permission/`AskUserQuestion` prompts, and exchanging follow-up messages in the
+  session. No model/provider selection or configuration.
+- **Message injection:** messages sent from the web UI enter the active/continued
+  session as normal user turns, appear in the extension, and are present in the
+  conversation transcript.
+- **History:** view conversation history consistent with the local Claude Code
+  transcripts and ongoing session events, only for `/bgs`-visible sessions.
+- **Model/runtime constraints:** local Claude Code CLI/SDK only, custom router via
+  `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`; disable nonessential traffic,
+  telemetry, and auto-update where applicable; no custom `CLAUDE_CONFIG_DIR`.
+- **Security baseline:** local token auth for the web API, loopback or Tailscale-only
+  binding by default, redaction of secrets in logs/captures, no secrets in the repo.
+- **Operational baseline:** daemon suitable for running as a user service; documented
+  start/stop/log/token handling; repeatable tests for protocol, connect/disconnect,
+  prompt resolution, `/bgs` visibility, and redaction.
+- **Spike carry-over:** existing Phase 0 capture tooling and documentation remain
+  available as evidence and as a basis for verification, clearly marked as experimental.
+
+### 5.2 Out of scope (MVP and explicit non-goals)
+
+- Replacing or forking the official extension chat UI with a standalone UI.
+- Patching, modifying, or reverse-engineering the official extension bundle.
+- Building another agent loop, model proxy, router, provider, or tool runtime.
+- Any dependency on Anthropic accounts or services: login, Remote Control, cloud
+  sessions, Channels, telemetry, auto-update, hosted storage.
+- Multi-user, team, multi-tenant, or public internet hosting.
+- Public port exposure; web UI must stay localhost/Tailscale-only unless a future
+  explicit security decision changes this.
+- Rich web/mobile features: file browsing/editing, terminal, model/provider selection
+  or configuration, session stop/delete/interrupt controls, analytics, notifications,
+  or admin settings.
+- Reimplementing or attaching to the original `/bg` ownership model: moving sessions
+  into the built-in Claude Code background daemon/agent view, `claude agents`/`attach`
+  behavior, or `session_held_by_background` conflict handling. `/bgs` only toggles web
+  UI visibility; it does not change session ownership or stop a session.
+- Requiring specific behavior after a pending-prompt timeout. The mechanism only needs
+  to keep pending prompts available while the session worker is alive; no idle-timeout
+  expiration policy is required for MVP. (The current prototype has no idle timeout.)
+- Support for non-Linux host operating systems in the MVP.
+- Permanent changes to the user's dotfiles repository or machine settings; temporary
+  machine-settings changes require backup/restore and must not be committed.
+- Attaching the extension to built-in `/bg` background sessions or replacing the
+  wrapper approach with interactive-TUI attachment.
+- Guaranteeing arbitrary future extension/CLI protocol features without version
+  compatibility work.
+
+## 6. Constraints
+
+- **C1 — Official UI:** the VS Code extension chat panel must remain the desktop client.
+- **C2 — No extension patch:** integration must use the supported
+  `claudeCode.claudeProcessWrapper` mechanism and extension-compatible stream-json;
+  `/bgs` is injected/intercepted at the protocol layer.
+- **C3 — Wrapper shape and direnv:** the wrapper is invoked as
+  `wrapper <real-claude-binary> <args...>`; it must preserve the existing direnv loading
+  (`~/.claude/direnv-load.sh`) and fallback behavior when `$1` is a flag.
+- **C4 — Local harness and router:** only the local Claude Code CLI / Agent SDK harness
+  may be used; model traffic uses the custom router env vars. No Anthropic account or
+  cloud dependency.
+- **C5 — Config/transcript paths:** do not set a custom `CLAUDE_CONFIG_DIR`; transcripts
+  live under `~/.claude/projects/<encoded-cwd>/<session-id>.jsonl`.
+- **C6 — Environment/safety:** the machine's settings file may be symlinked into
+  dotfiles; back up before temporary changes, restore afterward, never commit dotfiles,
+  and do not disrupt active VS Code sessions.
+- **C7 — Secrets:** no credentials/tokens in the repo, logs, captures, or test fixtures.
+- **C8 — Protocol reality:** extension/CLI protocol behavior is version-sensitive; the
+  implementation must be validated against captured traffic and real extension UI, not
+  assumptions. In stream-json mode the CLI does not offer the built-in `/bg` slash
+  command; `/bgs` must be injected into the `initialize` command list and its user
+  frames intercepted by the wrapper. It must not collide with or alter the original
+  `/bg` command.
+- **C9 — Hardware/runtime:** Linux remote host with the existing official extension and
+  CLI; Node.js available (version target to be confirmed).
+
+## 7. Functional requirements
+
+Status: proposed and updated from the 2026-12-28 requirements discussion; still requires
+final review.
+
+### FR-1 Extension launch compatibility
+
+- FR-1.1 The wrapper must preserve the existing direnv behavior and binary/argument
+  resolution used by the current machine.
+- FR-1.2 Starting a new chat in the official extension must work through the wrapper;
+  assistant text, tool activity, and normal prompts must stream into the extension.
+- FR-1.3 The extension's existing launch flags, workspace cwd, environment (including
+  custom router variables and direnv vars), and hooks must reach the worker without
+  breaking extension behavior.
+
+### FR-2 Daemon-owned sessions
+
+- FR-2.1 The daemon must own one canonical worker process per session shared by the
+  extension wrapper and the web UI, and keep it running independently of any extension
+  wrapper/client connection.
+- FR-2.2 Disconnecting or killing the extension wrapper/extension host, or sleeping the
+  laptop, must not terminate an in-progress turn or the worker; the turn must be able to
+  complete and be recorded. Unresolved control requests must remain available in daemon
+  memory while the worker is alive.
+- FR-2.3 Multiple independent sessions/workspaces must be supported concurrently.
+- FR-2.4 The daemon must maintain session metadata (ids, cwd, worker status, pending
+  prompts, `/bgs` visibility state) and expose it to authorized clients.
+- FR-2.5 If a worker exits, the daemon must mark the session accordingly and define
+  behavior for later resume/revival or error reporting.
+- FR-2.6 The daemon/wrapper must not terminate a remote session that would otherwise
+  remain alive on the remote host; session persistence on the remote is independent of
+  `/bgs` visibility.
+
+### FR-3 Reattach and resume
+
+- FR-3.1 Reopening/reloading the extension and continuing the conversation with
+  `--resume <provider-session-id>` must attach to the live daemon-owned session rather
+  than spawning a competing CLI.
+- FR-3.2 Prior conversation context must be restored/retained across reattach.
+- FR-3.3 No `session_held_by_background` or equivalent held-session failure may occur
+  during reattach.
+- FR-3.4 Reattach must establish a valid extension-facing handshake and replay or
+  bridge required state (including unresolved pending control requests) without
+  corrupting the worker's session. This must work whether `/bgs` is on or off.
+- FR-3.5 The exact recovery policy for a dead/absent worker on resume (resume from
+  transcript vs. report error) must be documented and agreed.
+- FR-3.6 Waking the laptop and reconnecting VS Code to the remote host while a
+  permission/`AskUserQuestion` request is pending must surface that request in the
+  extension again.
+
+### FR-4 Prompts and shared resolution
+
+- FR-4.1 Permission requests (`can_use_tool`) and `AskUserQuestion` prompts must be
+  delivered to the extension, and to connected web clients when the session is
+  `/bgs`-visible.
+- FR-4.2 Either authorized client can answer; the first valid response wins;
+  later/duplicate or invalid responses are ignored/rejected; prompt state is removed or
+  shown resolved for all clients.
+- FR-4.3 Permission allow/deny semantics must preserve tool input (`updatedInput`
+  where applicable) and tool-use identifiers; `AskUserQuestion` must return structured
+  answers to the model.
+- FR-4.4 Unresolved prompts must survive extension disconnect and `/bgs` visibility
+  changes; they must be replayed to a reattached extension client and, for unresolved
+  prompts, to the web UI when the session becomes `/bgs`-visible again. Prompts for a
+  `/bgs`-hidden session remain answerable in the extension and must not be exposed to
+  web clients.
+- FR-4.5 The extension's own hook callbacks and other host control requests required
+  for normal extension behavior must continue to work.
+
+### FR-5 Mobile/web UI
+
+- FR-5.1 The daemon must serve a phone-first web UI with local token/password access.
+- FR-5.2 The UI must list only sessions currently marked `/bgs`-visible by the
+  extension, and allow selecting a session.
+- FR-5.3 The UI must display message history for the selected session.
+- FR-5.4 The UI must display pending permission and `AskUserQuestion` prompts for
+  `/bgs`-visible sessions, and allow answering them.
+- FR-5.5 The UI must allow exchanging follow-up messages with a live session
+  (interactive communication), including viewing resulting responses.
+- FR-5.6 The UI must stay within these functions; no extra feature scope without a new
+  requirements decision. In particular, no model/provider selection or configuration.
+- FR-5.7 `/bgs`-hidden sessions must not appear in the session list or be readable,
+  messagable, or prompt-answerable through the web UI/API.
+
+### FR-6 Mobile-to-session messaging
+
+- FR-6.1 Messages sent from the web UI must be delivered to the active/continued
+  session as normal user turns, only when the session is `/bgs`-visible.
+- FR-6.2 Messages from the web UI must be visible in the extension conversation (live
+  when attached, and/or via transcript/history) and recorded in the session transcript.
+- FR-6.3 Responses to those messages must be visible in both clients/history.
+
+### FR-7 History
+
+- FR-7.1 The web UI/API must return conversation history consistent with the canonical
+  local Claude Code transcript and/or daemon event log, limited to `/bgs`-visible
+  sessions.
+- FR-7.2 History must include user, assistant, and tool-use context sufficient to
+  understand a session without exposing unrelated files/secrets.
+
+### FR-8 Security and privacy
+
+- FR-8.1 Mobile API endpoints must require the local token; UI access must use the same
+  auth.
+- FR-8.2 Default network binding must be loopback or Tailscale-only; no public port.
+- FR-8.3 Logs and captures must redact credentials/tokens and truncate large payloads;
+  capture files must stay out of the repo with restrictive permissions.
+- FR-8.4 No secrets or user credentials may be committed to git.
+
+### FR-9 Protocol/version compatibility
+
+- FR-9.1 The implementation must be validated against real captured traffic from the
+  official extension/CLI and against real extension UI behavior.
+- FR-9.2 Protocol handling must tolerate additional/unknown control frames without
+  crashing the bridge, and must not corrupt streams.
+- FR-9.3 Compatibility expectations for extension/CLI version changes must be
+  documented (support range/upgrade process).
+- FR-9.4 `/bgs` command injection and interception must tolerate changes in the
+  `initialize` command list response shape and avoid duplicating or shadowing built-in
+  CLI slash commands.
+
+### FR-10 `/bgs` visibility command
+
+- FR-10.1 `/bgs` must be available in the official VS Code chat through wrapper
+  integration: the wrapper adds `bgs` to the extension-facing `initialize` command list
+  and intercepts its user frames (`/bgs`, `/bgs on`, `/bgs off`) without forwarding them
+  to the worker or model. It must not alter the original `/bg` command.
+- FR-10.2 `/bgs` state is per session and defaults to hidden. `/bgs` toggles visibility;
+  `/bgs on` and `/bgs off` set it explicitly. The wrapper must return clear status
+  feedback in the extension chat.
+- FR-10.3 Entering `/bgs` (`on`): the session becomes visible in the web UI and its
+  pending prompts, history, and message composer become available to authorized web
+  clients. It does not change worker ownership or control.
+- FR-10.4 Exiting `/bgs` (`off`): the session is hidden from the web UI/API only. It
+  must not stop the worker, cancel an in-flight turn, resolve or deny pending prompts,
+  close or detach the extension, delete the transcript, or interrupt the VS Code
+  conversation.
+- FR-10.5 Visibility can be toggled repeatedly. Re-entering `/bgs` while an unresolved
+  pending prompt exists must make that pending prompt visible to the web UI again,
+  subject to FR-4.
+- FR-10.6 `/bgs` must not move the session into the built-in Claude Code background
+  session system, invoke `claude attach`, or trigger `session_held_by_background`.
+
+## 8. Non-functional requirements
+
+- **NFR-1 Reliability:** turn execution must survive extension/wrapper disconnects and
+  laptop sleep; pending prompts must not be lost while the session worker is alive;
+  daemon failures must fail safe and be diagnosable. Pending prompts are in-memory and
+  may be lost on daemon restart unless restart recovery is later implemented; this
+  limitation must be documented. No idle-timeout expiration of pending prompts is
+  required (see 5.2). Daemon restart recovery requirements are a review question below.
+- **NFR-2 Security:** local-only auth and binding by default; least privilege (user
+  service, no root); redaction; no secret persistence in repo/logs.
+- **NFR-3 Privacy/offline operation:** no telemetry, auto-update, cloud calls, or
+  Anthropic service dependencies; all model traffic goes only to the configured local
+  router via the local harness.
+- **NFR-4 Performance:** streaming latency should remain comparable to the direct CLI
+  path; per-session memory/log buffers must be bounded; concurrent session count is
+  small (single-user scale).
+- **NFR-5 Compatibility:** official extension UI remains functional without bundle
+  patches; Linux host; Node runtime version and CLI/extension support range to be
+  confirmed.
+- **NFR-6 Maintainability:** clear module boundaries, documented protocol, unit and
+  integration tests for reconnect/prompt/redaction/`/bgs` behavior, decisions recorded
+  as ADRs.
+- **NFR-7 Observability:** local structured logs with secrets redacted; enough detail
+  to diagnose attach/detach/reconnect/prompt/`/bgs` issues without logging secret
+  payloads.
+- **NFR-8 Deployability:** daemon can run as a user service (systemd or equivalent)
+  with documented setup; no public exposure; token rotation/backup guidance.
+- **NFR-9 Mobile usability:** phone-first responsive layout; key actions (allow/deny,
+  answer, send, view history) usable with one hand and small viewport.
+- **NFR-10 Data handling:** conversation transcripts remain in Claude Code's normal
+  `~/.claude` location; daemon-local logs/captures follow retention/size limits.
+
+## 9. Current status of Phase 0 spike artifacts
+
+The following are **experimental evidence**, not the formal implementation:
+
+- `bin/csb-logging-wrapper.sh`, `src/spike/logging-proxy.mjs`,
+  `src/spike/drive-cli.mjs` — protocol capture tooling.
+- `bin/csb-wrapper.sh`, `src/daemon/`, `src/wrapper/`, `src/shared/`, `web/index.html`
+  — feasibility prototype tested with fake and real local CLI harnesses.
+- `docs/spike-capture-protocol.md`, `docs/research-findings.md` — captured findings.
+
+Decisions still needed: whether to retain these in place marked experimental, move them
+under a `spike/` area, or isolate them on a separate branch/tag before formal
+implementation.
+
+## 10. Open questions for review
+
+1. **Deployment/topology:** Is single-user Linux-only correct for v1? Should the web
+   bind be a Tailscale IP, `127.0.0.1` with `tailscale serve`, or SSH tunnel?
+2. **Daemon resilience:** Must sessions survive daemon restart/reboot? What should
+   happen to in-flight turns, pending prompts, and `/bgs` visibility state after daemon
+   restart? (Current expectation: in-memory pending prompts are lost on daemon restart;
+   transcript is retained.)
+3. **Version support:** Which extension/CLI versions must be supported, and what is the
+   upgrade/compatibility policy?
+4. **Prompt scope:** Confirm web UI only answers permission and `AskUserQuestion`; should
+   `request_user_dialog` or other control requests be shown/answered or deferred?
+5. **History scope:** Full transcript vs. recent history? Pagination/limits?
+6. **Concurrency/access:** Can multiple extension windows or multiple mobile viewers
+   attach to the same session? Who may answer prompts (first valid response)?
+7. **Session lifecycle APIs:** Confirm web UI has no stop/interrupt/delete controls and
+   `/bgs` off is hide-only. Current assumption: mobile may view, answer prompts, and
+   exchange messages; no extra lifecycle controls.
+8. **Auth/security model:** Token-only vs. password/TOTP; rotation; acceptable log
+   retention; threat model for local users on the host.
+9. **Environment provisioning:** Model router credentials come from direnv at launch;
+   how should environment variables be supplied to workers when sessions start from
+   different cwds or after daemon restart?
+10. **Formal acceptance gate:** Is a manual real-extension UI click-through a mandatory
+    gate before formal MVP implementation proceeds?
+11. **Spike retention:** Keep/move/tag existing prototype artifacts as described above.
+12. **Definition of MVP:** Which requirements above are MVP-blocking vs. later phases
+    (e.g., daemon restart recovery, service files, compatibility tooling)?
+13. **`/bgs` state persistence:** Should `/bgs` visibility survive worker revival or
+    daemon restart, or reset to hidden by default after restart?
+14. **`/bgs` UX details:** How should status feedback be rendered in the extension chat
+    (synthetic frame vs. client-side notice)? Confirm both `/bgs` toggle and explicit
+    `/bgs on`/`/bgs off` are required.
+15. **Visibility control surface:** Should `/bgs` be controllable only from the VS Code
+    chat, or also through an authenticated API/UI action for already-visible sessions?
+
+## 11. Acceptance criteria (to refine after review)
+
+- AC-1: Starting a new chat in the official extension works through the bridge;
+  assistant text and tool activity stream normally, with no extension bundle patch;
+  `/bgs` appears in the chat command list.
+- AC-2: Disconnecting the extension host or sleeping the laptop mid-turn does not
+  terminate the remote worker/turn; the turn completes and is recorded; unresolved
+  prompts remain available in daemon memory while the worker is alive.
+- AC-3: Reopening/resuming the conversation in the extension attaches to the same live
+  daemon session, restores context, and does not fail with a held-session error. If a
+  permission/`AskUserQuestion` prompt is pending, it is replayed and visible in the
+  extension, whether `/bgs` is on or off.
+- AC-4: Permission and `AskUserQuestion` prompts appear in the extension; for a
+  `/bgs`-visible session they also appear in the web UI. Answering in either resolves
+  the prompt for both and returns the proper result to the model. Duplicate/late
+  responses are ignored.
+- AC-5: A message sent from the web UI enters a `/bgs`-visible session and is visible in
+  the extension conversation/history; responses are visible in both.
+- AC-6: End-to-end model responses use only the local harness + custom router with no
+  Anthropic login/services; telemetry/auto-update are disabled.
+- AC-7: Web UI/API requires local token auth, binds only locally/Tailscale, and no
+  secrets appear in repo, logs, or captures.
+- AC-8: Daemon remains alive independently and has documented user-service operation;
+  machine settings changes are backed up/restored and dotfiles remain untouched.
+- AC-9: `/bgs` enters/exits a session from the web UI: after `/bgs on` it is listed,
+  readable, answerable, and messagable from the web UI; after `/bgs off` it disappears
+  from web UI/API while the worker, transcript, extension conversation, and any pending
+  prompts remain intact; re-entering `/bgs` restores web UI visibility and replays an
+  unresolved pending prompt if one exists.
+- AC-10: Web UI scope stays limited to session list/history, permission/`AskUserQuestion`
+  answering, and message exchange; no model/provider selection or configuration.
+
+## 12. Review checklist
+
+Please confirm or amend:
+
+- [ ] Goals and non-goals match your intent.
+- [ ] Scope boundaries (especially `/bgs` visibility semantics, remote session
+      persistence, web UI limits, and out-of-scope list) are correct.
+- [ ] Functional requirements FR-1..FR-10 cover all required behaviors; add/remove IDs.
+- [ ] Non-functional requirements NFR-1..NFR-10 are appropriate.
+- [ ] Open questions in section 10 have answers or owners.
+- [ ] Draft acceptance criteria are acceptable as the basis for the roadmap.

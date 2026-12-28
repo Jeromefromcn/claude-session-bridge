@@ -9,7 +9,7 @@ Captured on 2026-12-26 against Claude Code CLI `2.1.358` and official VS Code ex
 - `src/spike/drive-cli.mjs` — probe harness that launches the wrapper with extension-shaped argv and drives real stream-json turns (initialize, user frames, permission/AskUserQuestion responses, resume, reinitialize, disconnect).
 - `test/logging-proxy.test.mjs` — verifies byte-exact passthrough, frame logging, redaction/truncation, exit-code propagation, and wrapper resolution.
 
-Capture logs can contain conversation text; they are stored outside the repo and must not be committed. Auth tokens and token-like values are redacted.
+Capture logs can contain conversation text; they are stored outside the repo and must not be committed. Auth tokens and token-like values are redacted. The raw captures from this run were summarized into [spike-capture-evidence.md](spike-capture-evidence.md) and deleted on 2026-12-28; the notes below retain the findings.
 
 ## Extension launch shape
 

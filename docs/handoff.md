@@ -5,7 +5,7 @@
 - Phase 0 capture tooling and findings are complete through the probe harness:
   - `bin/csb-logging-wrapper.sh`, `src/spike/logging-proxy.mjs`, `src/spike/drive-cli.mjs`.
   - Captured protocol notes in `docs/spike-capture-protocol.md` and updated `docs/research-findings.md`.
-  - Capture logs stay outside the repo under `~/.local/state/claude-session-bridge/captures/` (redacted/truncated, mode 0600).
+  - Phase 0 raw captures were sanitized into `docs/spike-capture-evidence.md` and removed from `~/.local/state/claude-session-bridge/` on 2026-12-28. Capture tooling still writes redacted/truncated NDJSON outside the repo under `~/.local/state/claude-session-bridge/captures/` (mode 0600) if rerun.
 - Minimal daemon + bridge wrapper prototype is implemented:
   - `src/daemon/` (`main.mjs`, `daemon.mjs`, `session.mjs`, `history.mjs`, `web.mjs`) owns canonical CLI workers, pending control requests, event logs, and a localhost web server.
   - `src/wrapper/bridge.mjs` + `bin/csb-wrapper.sh` preserve the direnv wrapper behavior, connect to the daemon over a Unix socket, buffer extension stdin until attach, forward stream-json frames, and detach without killing the worker.
