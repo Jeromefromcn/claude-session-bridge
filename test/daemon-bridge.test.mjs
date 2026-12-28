@@ -1723,3 +1723,52 @@ test('late worker stderr after overflow is ignored', async (t) => {
   );
   session.stop();
 });
+
+test('resolved and canceled pending requests are pruned from livePendingIds', () => {
+  const socket = { destroyed: false, writable: true, write() {}, destroy() {}, end() {} };
+  const conn = { id: 1, socket };
+  const daemonStub = { maxLineBytes: 1024 * 1024, log() {}, bindProviderSession() {} };
+  const session = new Session(daemonStub, {
+    id: 's1',
+    realBinary: process.execPath,
+    args: [],
+    cwd: repoRoot,
+    env: {},
+  });
+  session.alive = true;
+  session.attach(conn);
+
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'req-1',
+    request: { subtype: 'can_use_tool', tool_name: 'Write', input: {} },
+  }));
+  assert.ok(conn.livePendingIds.has('req-1'));
+  const responseFrame = {
+    type: 'control_response',
+    response: { subtype: 'success', request_id: 'req-1', response: { behavior: 'allow', updatedInput: {} } },
+  };
+  session.handleClientControlResponse(conn, JSON.stringify(responseFrame), responseFrame);
+  assert.equal(conn.livePendingIds.has('req-1'), false);
+
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'req-2',
+    request: { subtype: 'can_use_tool', tool_name: 'Write', input: {} },
+  }));
+  assert.ok(conn.livePendingIds.has('req-2'));
+  session.handleWorkerLine(JSON.stringify({ type: 'control_cancel_request', request_id: 'req-2' }));
+  assert.equal(conn.livePendingIds.has('req-2'), false);
+
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'req-3',
+    request: { subtype: 'can_use_tool', tool_name: 'Write', input: {} },
+  }));
+  assert.ok(conn.livePendingIds.has('req-3'));
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_response',
+    response: { subtype: 'error', request_id: 'req-3', error: 'denied' },
+  }));
+  assert.equal(conn.livePendingIds.has('req-3'), false);
+});

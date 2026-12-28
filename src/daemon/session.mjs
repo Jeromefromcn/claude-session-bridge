@@ -45,6 +45,12 @@ export class Session {
     return [...this.pending.values()].filter((pending) => !pending.resolved && !pending.canceled);
   }
 
+  clearLivePending(requestId) {
+    for (const conn of this.clients.values()) {
+      if (conn.livePendingIds) conn.livePendingIds.delete(requestId);
+    }
+  }
+
   metadata() {
     return {
       id: this.id,
@@ -313,6 +319,7 @@ export class Session {
           pending.resolvedAt = Date.now();
           pending.resolvedBy = 'worker';
           pending.response = frame;
+          this.clearLivePending(requestId);
         }
       }
       if (frame.type === 'control_request' && typeof frame.request_id === 'string') {
@@ -331,10 +338,12 @@ export class Session {
         if (this.pending.size > MAX_PENDING) {
           const firstKey = this.pending.keys().next().value;
           this.pending.delete(firstKey);
+          this.clearLivePending(firstKey);
         }
       } else if (frame.type === 'control_cancel_request' && typeof frame.request_id === 'string') {
         const pending = this.pending.get(frame.request_id);
         if (pending) pending.canceled = true;
+        this.clearLivePending(frame.request_id);
       }
     }
 
@@ -420,6 +429,7 @@ export class Session {
     pending.resolvedAt = Date.now();
     pending.resolvedBy = conn.id;
     pending.response = frame;
+    this.clearLivePending(requestId);
     this.daemon.log(`control_response_accepted session=${this.id} request=${requestId} subtype=${pending.subtype} client=${conn.id}`);
     this.writeToWorker(raw);
   }
