@@ -266,6 +266,16 @@ export class Session {
     this.broadcast({ type: 'frame', frame: raw });
   }
 
+  replayActivePending(conn) {
+    if (!conn.livePendingIds) conn.livePendingIds = new Set();
+    for (const pending of this.pending.values()) {
+      if (pending.resolved || pending.canceled) continue;
+      if (conn.livePendingIds.has(pending.requestId)) continue;
+      this.send(conn, { type: 'frame', frame: pending.raw });
+      conn.livePendingIds.add(pending.requestId);
+    }
+  }
+
   deliverWorkerFrame(raw, frame) {
     const encoded = `${JSON.stringify({ type: 'frame', frame: raw })}\n`;
     const isControlRequest = frame?.type === 'control_request' && typeof frame.request_id === 'string';
@@ -284,11 +294,7 @@ export class Session {
         conn.livePendingIds.add(frame.request_id);
       }
       if (initResponseId !== null && conn.initRequestIds && conn.initRequestIds.delete(initResponseId)) {
-        for (const pending of this.pending.values()) {
-          if (pending.resolved || pending.canceled) continue;
-          if (conn.livePendingIds && conn.livePendingIds.has(pending.requestId)) continue;
-          this.send(conn, { type: 'frame', frame: pending.raw });
-        }
+        this.replayActivePending(conn);
       }
     }
   }

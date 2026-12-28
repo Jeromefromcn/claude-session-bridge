@@ -172,6 +172,48 @@ function handleUserMessage(frame) {
     return;
   }
 
+  if (text.includes('hook')) {
+    const requestId = `hook-${++requestCounter}`;
+    emitControlRequest(requestId, {
+      subtype: 'hook_callback',
+      callback_id: 'hook_0',
+      hook_event: 'PreToolUse',
+      input: { file_path: '/tmp/fake' },
+    }, { kind: 'host', requestId, text });
+    return;
+  }
+
+  if (text.includes('mcp')) {
+    const requestId = `mcp-${++requestCounter}`;
+    emitControlRequest(requestId, {
+      subtype: 'mcp_message',
+      server_name: 'fake',
+      message: { method: 'ping' },
+    }, { kind: 'host', requestId, text });
+    return;
+  }
+
+  if (text.includes('unknownreq')) {
+    const requestId = `unknown-${++requestCounter}`;
+    emitControlRequest(requestId, {
+      subtype: 'future_control',
+      payload: { value: 1 },
+    }, { kind: 'unknown', requestId, text });
+    return;
+  }
+
+  if (text.includes('cancelreq')) {
+    const requestId = `cancel-${++requestCounter}`;
+    emitControlRequest(requestId, {
+      subtype: 'can_use_tool',
+      tool_name: 'Write',
+      tool_use_id: 'cancel-tool',
+      input: { file_path: '/tmp/cancel' },
+    }, { kind: 'perm', requestId, text });
+    setTimeout(() => writeFrame({ type: 'control_cancel_request', request_id: requestId }), 40);
+    return;
+  }
+
   if (text.includes('pid')) {
     emitAssistant(`pid=${process.pid} count=${messageCount}`);
     emitResult(`pid=${process.pid} count=${messageCount}`);
@@ -225,6 +267,14 @@ function handleControlResponse(frame) {
     emitResult(text);
   } else if (pending.kind === 'dialog') {
     const text = `dialog:${JSON.stringify(payload)}`;
+    emitAssistant(text);
+    emitResult(text);
+  } else if (pending.kind === 'host') {
+    const text = `host:${JSON.stringify(payload)}`;
+    emitAssistant(text);
+    emitResult(text);
+  } else if (pending.kind === 'unknown') {
+    const text = `unknown:${JSON.stringify(payload)}`;
     emitAssistant(text);
     emitResult(text);
   }

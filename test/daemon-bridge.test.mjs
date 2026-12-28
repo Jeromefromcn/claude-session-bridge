@@ -2200,3 +2200,182 @@ test('permission deny and error response shapes reach the worker', async (t) => 
   const errorRecord = readState(stateFile).find((item) => item.event === 'control_response' && item.requestId === second.request_id);
   assert.equal(errorRecord.subtype, 'error');
 });
+
+test('host and unknown control requests pass through, replay, and stay extension-only', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response.response.session_state.session_id;
+
+  c1.send(userFrame('hook please'));
+  const hookRequest = await c1.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'hook_callback',
+    5000,
+    'hook_callback request',
+  );
+  c1.send({
+    type: 'control_response',
+    response: { subtype: 'success', request_id: hookRequest.request_id, response: { decision: 'approve' } },
+  });
+  await c1.waitFor((frame) => frame.type === 'result' && frame.result === 'host:{"decision":"approve"}', 5000, 'hook result');
+
+  c1.send(userFrame('mcp please'));
+  const mcpRequest = await c1.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'mcp_message',
+    5000,
+    'mcp_message request',
+  );
+  const raw = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw.close());
+  raw.send({ type: 'session_info', request_id: 'si-1', providerSessionId: providerId });
+  const info = await raw.waitFor((message) => message.type === 'session_info' && message.request_id === 'si-1', 5000, 'session_info');
+  assert.equal(info.session.pendingRequests, 1);
+
+  c1.endInput();
+  await c1.waitExit();
+  const c2 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--resume', providerId] });
+  t.after(() => c2.kill());
+  await initializeClient(c2, 'init-2');
+  await c2.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request_id === mcpRequest.request_id,
+    5000,
+    'replayed mcp_message request',
+  );
+  assert.equal(c2.frames.filter((frame) => frame.type === 'control_request' && frame.request_id === mcpRequest.request_id).length, 1);
+  c2.send({
+    type: 'control_response',
+    response: { subtype: 'success', request_id: mcpRequest.request_id, response: { ok: true } },
+  });
+  await c2.waitFor((frame) => frame.type === 'result' && frame.result === 'host:{"ok":true}', 5000, 'mcp result');
+
+  c2.send(userFrame('unknownreq please'));
+  const unknownRequest = await c2.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'future_control',
+    5000,
+    'future_control request',
+  );
+  c2.send({
+    type: 'control_response',
+    response: { subtype: 'success', request_id: unknownRequest.request_id, response: { ack: true } },
+  });
+  await c2.waitFor((frame) => frame.type === 'result' && frame.result === 'unknown:{"ack":true}', 5000, 'unknown result');
+});
+
+test('control_cancel_request clears pending, emits canceled, and ignores late responses', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  const parseFrame = (message) => {
+    if (message.type !== 'frame') return null;
+    try { return JSON.parse(message.frame); } catch { return null; }
+  };
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response.response.session_state.session_id;
+
+  const raw = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw.close());
+  raw.send({
+    type: 'attach',
+    protocol: 2,
+    realBinary: fakeWorkerPath,
+    args: ['--resume', providerId],
+    cwd: repoRoot,
+    env: { FAKE_STATE_FILE: stateFile },
+  });
+  await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'raw attach_ok');
+  raw.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-raw')) });
+  await raw.waitFor((message) => {
+    const frame = parseFrame(message);
+    return frame?.type === 'control_response' && frame.response?.request_id === 'init-raw';
+  }, 5000, 'raw init response');
+
+  c1.send(userFrame('cancelreq please'));
+  const request = await c1.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'can_use_tool' && frame.request?.tool_name === 'Write',
+    5000,
+    'cancel request',
+  );
+  const requestId = request.request_id;
+  await c1.waitFor((frame) => frame.type === 'control_cancel_request' && frame.request_id === requestId, 5000, 'cancel frame');
+  await raw.waitFor((message) => {
+    const frame = parseFrame(message);
+    return frame?.type === 'control_cancel_request' && frame.request_id === requestId;
+  }, 5000, 'cancel frame on raw');
+  const resolved = await raw.waitFor((message) => message.type === 'pending_resolved' && message.requestId === requestId, 5000, 'pending_resolved canceled');
+  assert.equal(resolved.outcome, 'canceled');
+  assert.equal(resolved.resolvedBy, 'cancel');
+  assert.equal(typeof resolved.resolvedAt, 'number');
+
+  c1.send({
+    type: 'control_response',
+    response: {
+      subtype: 'success',
+      request_id: requestId,
+      response: { behavior: 'allow', updatedInput: request.request.input, toolUseID: request.request.tool_use_id },
+    },
+  });
+  await delay(80);
+  assert.equal(readState(stateFile).filter((item) => item.event === 'control_response' && item.requestId === requestId).length, 0);
+  assert.equal(readState(stateFile).filter((item) => item.event === 'result').length, 0);
+
+  const c2 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--resume', providerId] });
+  t.after(() => c2.kill());
+  await initializeClient(c2, 'init-2');
+  await delay(100);
+  assert.equal(c2.frames.filter((frame) => frame.type === 'control_request' && frame.request_id === requestId).length, 0);
+});
+
+test('replayActivePending replays unresolved host requests only once', () => {
+  const { session, conn, writes } = makeCaptureSession();
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'h1',
+    request: { subtype: 'hook_callback', callback_id: 'hook_0', input: {} },
+  }));
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'u1',
+    request: { subtype: 'future_control', payload: { value: 1 } },
+  }));
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'c1',
+    request: { subtype: 'hook_callback', input: {} },
+  }));
+  session.handleWorkerLine(JSON.stringify({ type: 'control_cancel_request', request_id: 'c1' }));
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'r1',
+    request: { subtype: 'hook_callback', input: {} },
+  }));
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_response',
+    response: { subtype: 'success', request_id: 'r1', response: {} },
+  }));
+  const unknownView = session.pendingViews().find((view) => view.request_id === 'u1');
+  assert.equal(unknownView.kind, 'unknown');
+  assert.equal(unknownView.answerable_in_web, false);
+
+  session.detach(conn);
+  session.attach(conn);
+  writes.length = 0;
+  session.replayActivePending(conn);
+  const frames = writes.filter((message) => message.type === 'frame');
+  assert.deepEqual(frames.map((message) => JSON.parse(message.frame).request_id).sort(), ['h1', 'u1']);
+  const countAfterFirst = writes.filter((message) => message.type === 'frame').length;
+  session.replayActivePending(conn);
+  assert.equal(writes.filter((message) => message.type === 'frame').length, countAfterFirst);
+  assert.ok(session.pending.get('c1').canceled);
+  assert.ok(session.pending.get('r1').resolved);
+});
