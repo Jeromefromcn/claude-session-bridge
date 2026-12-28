@@ -4,6 +4,11 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getSessionHistory, getSessionTitle } from './history.mjs';
+import {
+  buildPermissionDecision,
+  buildQuestionAnswers,
+  serializePendingPrompt,
+} from '../shared/prompts.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const indexHtmlPath = path.resolve(__dirname, '..', '..', 'web', 'index.html');
@@ -44,21 +49,6 @@ function readBody(req) {
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
-}
-
-function serializePending(pending) {
-  const request = pending.frame.request || {};
-  return {
-    request_id: pending.requestId,
-    subtype: request.subtype,
-    tool_name: request.tool_name || null,
-    tool_use_id: request.tool_use_id || null,
-    input: request.input ?? null,
-    description: request.description ?? null,
-    dialog_kind: request.dialog_kind ?? null,
-    payload: request.payload ?? null,
-    created_at: new Date(pending.createdAt).toISOString(),
-  };
 }
 
 function sessionSummary(session) {
@@ -171,7 +161,7 @@ export class WebServer {
       if (!action && req.method === 'GET') {
         json(res, 200, {
           session: sessionSummary(session),
-          pending: session.listActivePending().map(serializePending),
+          pending: session.listWebAnswerablePending().map(serializePendingPrompt),
           history: getSessionHistory(session),
         });
         return;
@@ -221,50 +211,33 @@ export class WebServer {
           json(res, 409, { error: 'prompt is no longer pending' });
           return;
         }
-        const request = pending.frame.request || {};
-        let responsePayload;
-        if (request.subtype === 'can_use_tool' && request.tool_name === 'AskUserQuestion') {
+        if (!pending.answerableInWeb) {
+          json(res, 400, { error: 'prompt is not answerable from web' });
+          return;
+        }
+        let frame;
+        if (pending.kind === 'question') {
           const answers = parsed.answers;
           if (!answers || typeof answers !== 'object' || Array.isArray(answers)) {
             json(res, 400, { error: 'answers object is required' });
             return;
           }
-          responsePayload = {
-            behavior: 'allow',
-            updatedInput: { ...request.input, answers },
-            toolUseID: request.tool_use_id,
-          };
-        } else if (request.subtype === 'can_use_tool') {
+          frame = buildQuestionAnswers(pending, answers);
+        } else if (pending.kind === 'permission') {
           if (parsed.decision !== 'allow' && parsed.decision !== 'deny') {
             json(res, 400, { error: 'decision must be allow or deny' });
             return;
           }
-          responsePayload = parsed.decision === 'allow'
-            ? { behavior: 'allow', updatedInput: request.input, toolUseID: request.tool_use_id }
-            : {
-              behavior: 'deny',
-              message: typeof parsed.message === 'string' && parsed.message
-                ? parsed.message
-                : 'Denied from mobile UI',
-              interrupt: false,
-              toolUseID: request.tool_use_id,
-            };
+          frame = buildPermissionDecision(pending, { decision: parsed.decision, message: parsed.message });
         } else {
-          json(res, 400, { error: `unsupported prompt subtype: ${request.subtype}` });
+          json(res, 400, { error: 'prompt is not answerable from web' });
           return;
         }
-
-        const frame = {
-          type: 'control_response',
-          response: {
-            subtype: 'success',
-            request_id: requestId,
-            response: responsePayload,
-          },
-        };
-        session.handleClientFrame({ id: 'web', socket: null }, JSON.stringify(frame));
-        if (pending.resolvedBy === 'web') {
+        const result = session.handleClientFrame({ id: 'web', socket: null }, JSON.stringify(frame));
+        if (result?.status === 'accepted') {
           json(res, 200, { ok: true });
+        } else if (result?.status === 'invalid') {
+          json(res, 400, { error: result.reason || 'invalid control response' });
         } else {
           json(res, 409, { error: 'prompt was already resolved' });
         }

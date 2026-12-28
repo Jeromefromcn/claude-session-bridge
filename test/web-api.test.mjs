@@ -19,6 +19,18 @@ function makeTempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'csb-web-test-'));
 }
 
+function readState(stateFile) {
+  try {
+    return fs.readFileSync(stateFile, 'utf8')
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+  } catch {
+    return [];
+  }
+}
+
 async function waitFor(predicate, timeoutMs = 5000, label = 'condition') {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -335,6 +347,129 @@ test('mobile answers AskUserQuestion with structured answers', async (t) => {
   await client.waitFor((frame) => frame.type === 'result' && frame.result === 'answers:{"Which?":"Blue"}', 5000, 'question result');
   const after = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}`);
   assert.equal(after.data.pending.length, 0);
+
+  client.endInput();
+  await client.exitPromise;
+});
+
+test('web pending API exposes only answerable prompts in canonical shape', async (t) => {
+  const daemon = await startDaemonWithWeb(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => client.kill());
+  await initializeClient(client, 'init-1');
+
+  client.send(userFrame('perm please'));
+  const permission = await client.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'can_use_tool' && frame.request?.tool_name === 'Write',
+    5000,
+    'permission request',
+  );
+  client.send(userFrame('dialog please'));
+  const dialog = await client.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'request_user_dialog',
+    5000,
+    'dialog request',
+  );
+
+  const sessions = await apiFetch(daemon.webUrl, '/api/sessions');
+  assert.equal(sessions.status, 200);
+  assert.equal(sessions.data.sessions.length, 1);
+  const sessionId = sessions.data.sessions[0].id;
+  assert.equal(sessions.data.sessions[0].pendingCount, 2);
+
+  const detail = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}`);
+  assert.equal(detail.status, 200);
+  assert.equal(detail.data.pending.length, 1);
+  const prompt = detail.data.pending[0];
+  assert.equal(prompt.request_id, permission.request_id);
+  assert.equal(prompt.type, 'control_request');
+  assert.equal(prompt.subtype, 'can_use_tool');
+  assert.equal(prompt.kind, 'permission');
+  assert.equal(prompt.answerable_in_web, true);
+  assert.equal(prompt.tool_name, 'Write');
+  assert.equal(prompt.display_name, 'Write');
+  assert.equal(prompt.questions, null);
+  assert.equal(typeof prompt.created_at, 'string');
+  assert.ok(!Number.isNaN(Date.parse(prompt.created_at)));
+
+  const nonAnswerable = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/respond`, {
+    method: 'POST',
+    body: { request_id: dialog.request_id, decision: 'allow' },
+  });
+  assert.equal(nonAnswerable.status, 400);
+  assert.equal(nonAnswerable.data.error, 'prompt is not answerable from web');
+
+  client.endInput();
+  await client.exitPromise;
+});
+
+test('web respond validation and conflict mapping', async (t) => {
+  const daemon = await startDaemonWithWeb(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => client.kill());
+  await initializeClient(client, 'init-1');
+
+  client.send(userFrame('perm please'));
+  const permission = await client.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'can_use_tool' && frame.request?.tool_name === 'Write',
+    5000,
+    'permission request',
+  );
+  const sessionId = (await apiFetch(daemon.webUrl, '/api/sessions')).data.sessions[0].id;
+
+  const maybe = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/respond`, {
+    method: 'POST',
+    body: { request_id: permission.request_id, decision: 'maybe' },
+  });
+  assert.equal(maybe.status, 400);
+  const missingDecision = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/respond`, {
+    method: 'POST',
+    body: { request_id: permission.request_id },
+  });
+  assert.equal(missingDecision.status, 400);
+
+  const allowed = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/respond`, {
+    method: 'POST',
+    body: { request_id: permission.request_id, decision: 'allow' },
+  });
+  assert.equal(allowed.status, 200);
+  await client.waitFor((frame) => frame.type === 'result' && frame.result === 'perm:allow', 5000, 'permission result');
+  const permissionRecord = readState(stateFile).find((item) => item.event === 'control_response' && item.requestId === permission.request_id);
+  assert.deepEqual(permissionRecord.payload.updatedInput, permission.request.input);
+  assert.equal(permissionRecord.payload.toolUseID, permission.request.tool_use_id);
+
+  const duplicate = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/respond`, {
+    method: 'POST',
+    body: { request_id: permission.request_id, decision: 'deny' },
+  });
+  assert.equal(duplicate.status, 409);
+
+  client.send(userFrame('question please'));
+  const question = await client.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.tool_name === 'AskUserQuestion',
+    5000,
+    'question request',
+  );
+  const unknownKey = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/respond`, {
+    method: 'POST',
+    body: { request_id: question.request_id, answers: { Nope: 'Blue' } },
+  });
+  assert.equal(unknownKey.status, 400);
+  const emptyAnswers = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/respond`, {
+    method: 'POST',
+    body: { request_id: question.request_id, answers: {} },
+  });
+  assert.equal(emptyAnswers.status, 400);
+  assert.equal(readState(stateFile).filter((item) => item.event === 'control_response' && item.requestId === question.request_id).length, 0);
+
+  const answered = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/respond`, {
+    method: 'POST',
+    body: { request_id: question.request_id, answers: { 'Which?': 'Blue' } },
+  });
+  assert.equal(answered.status, 200);
+  await client.waitFor((frame) => frame.type === 'result' && frame.result === 'answers:{"Which?":"Blue"}', 5000, 'question result');
 
   client.endInput();
   await client.exitPromise;
