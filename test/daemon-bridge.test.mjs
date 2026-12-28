@@ -175,6 +175,69 @@ class TestClient {
   }
 }
 
+class ProtocolClient {
+  constructor(socketPath) {
+    this.messages = [];
+    this.buffer = '';
+    this.waiters = [];
+    this.closed = false;
+    this.socket = net.connect(socketPath);
+    this.socket.setEncoding('utf8');
+    this.socket.on('data', (chunk) => {
+      this.buffer += chunk;
+      let newlineIndex;
+      while ((newlineIndex = this.buffer.indexOf('\n')) >= 0) {
+        const line = this.buffer.slice(0, newlineIndex);
+        this.buffer = this.buffer.slice(newlineIndex + 1);
+        if (!line.trim()) continue;
+        let message;
+        try { message = JSON.parse(line); } catch { continue; }
+        this.messages.push(message);
+        this.notifyWaiters();
+      }
+    });
+    this.socket.on('close', () => {
+      this.closed = true;
+      this.notifyWaiters();
+    });
+    this.socket.on('error', () => {});
+  }
+
+  notifyWaiters() {
+    for (const waiter of [...this.waiters]) {
+      const found = this.messages.find((message) => waiter.predicate(message));
+      if (found !== undefined) {
+        this.waiters.splice(this.waiters.indexOf(waiter), 1);
+        clearTimeout(waiter.timer);
+        waiter.resolve(found);
+      }
+    }
+  }
+
+  waitFor(predicate, timeoutMs = 5000, label = 'message') {
+    const existing = this.messages.find(predicate);
+    if (existing) return Promise.resolve(existing);
+    return new Promise((resolve, reject) => {
+      const waiter = { predicate, resolve };
+      waiter.timer = setTimeout(() => {
+        const index = this.waiters.indexOf(waiter);
+        if (index >= 0) this.waiters.splice(index, 1);
+        const tail = this.messages.slice(-8).map((message) => JSON.stringify(message).slice(0, 200)).join('\n');
+        reject(new Error(`timeout waiting for ${label}\nmessages:\n${tail}`));
+      }, timeoutMs);
+      this.waiters.push(waiter);
+    });
+  }
+
+  send(message) {
+    this.socket.write(`${typeof message === 'string' ? message : JSON.stringify(message)}\n`);
+  }
+
+  close() {
+    try { this.socket.end(); } catch { /* ignore */ }
+  }
+}
+
 function userFrame(text) {
   return {
     type: 'user',
@@ -535,4 +598,92 @@ test('blank session reattaches by provider id from initialize response', async (
   assert.match(daemon.readLog(), /reason=reattach/);
   c2.endInput();
   await c2.waitExit();
+});
+
+test('daemon exposes canonical session metadata and queries', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const raw = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw.close());
+  raw.send({ type: 'list_sessions', request_id: 'ls-0' });
+  const emptyList = await raw.waitFor((message) => message.type === 'session_list' && message.request_id === 'ls-0', 5000, 'empty session_list');
+  assert.deepEqual(emptyList.sessions, []);
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response.response.session_state.session_id;
+
+  raw.send({ type: 'list_sessions', request_id: 'ls-1' });
+  const list = await raw.waitFor((message) => message.type === 'session_list' && message.request_id === 'ls-1', 5000, 'session_list');
+  assert.equal(list.sessions.length, 1);
+  const session = list.sessions[0];
+  assert.deepEqual(Object.keys(session).sort(), [
+    'alive',
+    'attachedClients',
+    'bgsVisible',
+    'createdAt',
+    'cwd',
+    'id',
+    'initialized',
+    'pendingRequests',
+    'pid',
+    'providerSessionId',
+    'updatedAt',
+    'workerExit',
+  ]);
+  assert.equal(session.providerSessionId, providerId);
+  assert.equal(session.alive, true);
+  assert.equal(session.initialized, true);
+  assert.equal(session.attachedClients, 1);
+  assert.equal(session.pendingRequests, 0);
+  assert.equal(session.bgsVisible, false);
+  assert.equal(session.workerExit, null);
+  assert.equal(typeof session.createdAt, 'number');
+  assert.equal(typeof session.updatedAt, 'number');
+  assert.equal(typeof session.id, 'string');
+  assert.equal(typeof session.pid, 'number');
+
+  raw.send({ type: 'session_info', request_id: 'si-provider', providerSessionId: providerId });
+  const byProvider = await raw.waitFor((message) => message.type === 'session_info' && message.request_id === 'si-provider', 5000, 'session_info by provider id');
+  assert.deepEqual(byProvider.session, session);
+
+  raw.send({ type: 'session_info', request_id: 'si-id', sessionId: session.id });
+  const byId = await raw.waitFor((message) => message.type === 'session_info' && message.request_id === 'si-id', 5000, 'session_info by daemon id');
+  assert.deepEqual(byId.session, session);
+
+  raw.send({ type: 'session_info', request_id: 'si-missing', sessionId: 'unknown-session' });
+  const missing = await raw.waitFor((message) => message.type === 'error' && message.request_id === 'si-missing', 5000, 'unknown session error');
+  assert.match(missing.message, /not found|unknown/i);
+
+  raw.send({
+    type: 'attach',
+    protocol: 1,
+    realBinary: fakeWorkerPath,
+    args: ['--setting-sources=local'],
+    cwd: repoRoot,
+    env: {},
+  });
+  const mismatch = await raw.waitFor((message) => message.type === 'error' && /protocol/i.test(message.message || ''), 5000, 'protocol mismatch error');
+  assert.match(mismatch.message, /protocol/);
+
+  raw.send({
+    type: 'attach',
+    protocol: 2,
+    realBinary: fakeWorkerPath,
+    args: ['--resume', providerId],
+    cwd: repoRoot,
+    env: {},
+  });
+  const attachOk = await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'attach_ok');
+  assert.equal(attachOk.session.providerSessionId, providerId);
+  assert.deepEqual(Object.keys(attachOk.session).sort(), Object.keys(session).sort());
+  raw.send({ type: 'detach' });
+
+  c1.endInput();
+  await c1.waitExit();
 });

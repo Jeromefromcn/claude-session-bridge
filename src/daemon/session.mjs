@@ -52,8 +52,11 @@ export class Session {
       alive: this.alive,
       initialized: this.initialized,
       attachedClients: this.clients.size,
-      pendingRequests: [...this.pending.values()].filter((item) => !item.resolved && !item.canceled).length,
+      pendingRequests: this.listActivePending().length,
       createdAt: this.createdAt,
+      updatedAt: this.updatedAt,
+      bgsVisible: false,
+      workerExit: this.workerExit,
     };
   }
 
@@ -139,6 +142,7 @@ export class Session {
       sessionId: this.id,
       providerSessionId: this.providerSessionId,
       protocol: PROTOCOL_VERSION,
+      session: this.metadata(),
     });
     for (const pending of this.pending.values()) {
       if (!pending.resolved && !pending.canceled) {

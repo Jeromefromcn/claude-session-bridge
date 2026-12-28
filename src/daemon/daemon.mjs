@@ -114,6 +114,39 @@ export class Daemon {
       return;
     }
 
+    if (message.type === 'ping') {
+      this.send(conn, { type: 'pong' });
+      return;
+    }
+
+    if (message.type === 'list_sessions') {
+      const sessions = [...this.sessions.values()]
+        .map((session) => session.metadata())
+        .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
+      this.send(conn, { type: 'session_list', request_id: message.request_id, sessions });
+      return;
+    }
+
+    if (message.type === 'session_info') {
+      let session = null;
+      if (typeof message.sessionId === 'string') {
+        session = this.sessions.get(message.sessionId) || null;
+      }
+      if (!session && typeof message.providerSessionId === 'string') {
+        session = this.byProviderSession.get(message.providerSessionId) || null;
+      }
+      if (!session) {
+        this.send(conn, {
+          type: 'error',
+          message: 'session not found',
+          ...(message.request_id !== undefined ? { request_id: message.request_id } : {}),
+        });
+        return;
+      }
+      this.send(conn, { type: 'session_info', request_id: message.request_id, session: session.metadata() });
+      return;
+    }
+
     if (!conn.session) {
       this.send(conn, { type: 'error', message: 'connection is not attached' });
       return;
@@ -137,7 +170,7 @@ export class Daemon {
   }
 
   validateAttach(message) {
-    if (message.protocol !== undefined && message.protocol !== PROTOCOL_VERSION) {
+    if (message.protocol !== PROTOCOL_VERSION) {
       return `protocol mismatch: expected ${PROTOCOL_VERSION}, got ${message.protocol}`;
     }
     if (typeof message.realBinary !== 'string' || message.realBinary.length === 0) {
