@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   PROTOCOL_VERSION,
+  getMaxLineBytes,
   getStateDir,
   getSocketPath,
   workerExitCode,
@@ -31,12 +32,14 @@ if (!realBinary) {
 const socketPath = process.env.CSB_SOCKET || getSocketPath();
 const stateDir = getStateDir();
 const autostart = process.env.CSB_DAEMON_AUTOSTART !== '0';
+const maxLineBytes = getMaxLineBytes(process.env);
 
 let socket = null;
 let attached = false;
 let stdinEnded = false;
 let finishing = false;
 let pendingStdinLines = [];
+let pendingStdinBytes = 0;
 let stdinBuffer = '';
 let socketBuffer = '';
 let exitCode = 1;
@@ -54,8 +57,19 @@ function sendMessage(message) {
   socket.write(`${JSON.stringify(message)}\n`);
 }
 
+function failOversizedInput() {
+  process.stderr.write(`csb-bridge: input line exceeded ${maxLineBytes} bytes\n`);
+  if (attached) sendMessage({ type: 'detach' });
+  finish(1);
+}
+
 function sendClientFrame(line) {
   if (!attached) {
+    pendingStdinBytes += Buffer.byteLength(line, 'utf8');
+    if (pendingStdinBytes > maxLineBytes) {
+      failOversizedInput();
+      return;
+    }
     pendingStdinLines.push(line);
     return;
   }
@@ -66,6 +80,7 @@ function flushPendingStdin() {
   if (!attached || pendingStdinLines.length === 0) return;
   const lines = pendingStdinLines;
   pendingStdinLines = [];
+  pendingStdinBytes = 0;
   for (const line of lines) sendMessage({ type: 'client_frame', frame: line });
 }
 
@@ -231,12 +246,23 @@ function handleStdinLine(line) {
 
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
+  if (finishing) return;
   stdinBuffer += chunk;
   let newlineIndex;
   while ((newlineIndex = stdinBuffer.indexOf('\n')) >= 0) {
     const line = stdinBuffer.slice(0, newlineIndex);
     stdinBuffer = stdinBuffer.slice(newlineIndex + 1);
+    if (Buffer.byteLength(line, 'utf8') > maxLineBytes) {
+      stdinBuffer = '';
+      failOversizedInput();
+      return;
+    }
     handleStdinLine(line);
+    if (finishing) return;
+  }
+  if (Buffer.byteLength(stdinBuffer, 'utf8') > maxLineBytes) {
+    stdinBuffer = '';
+    failOversizedInput();
   }
 });
 

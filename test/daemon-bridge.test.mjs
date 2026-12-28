@@ -1772,3 +1772,25 @@ test('resolved and canceled pending requests are pruned from livePendingIds', ()
   }));
   assert.equal(conn.livePendingIds.has('req-3'), false);
 });
+
+test('bridge rejects oversized stdin lines before forwarding', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--setting-sources=local'],
+    env: { CSB_MAX_LINE_BYTES: '1024' },
+  });
+  t.after(() => c.kill());
+  await initializeClient(c, 'init-1');
+  c.proc.stdin.write(`${'z'.repeat(2000)}\n`);
+  const exit = await c.waitExit(3000);
+  assert.notEqual(exit.code, 0);
+  assert.match(c.stderr, /exceeded|too long/i);
+  assert.equal(readState(stateFile).filter((item) => item.event === 'raw_line').length, 0);
+});
