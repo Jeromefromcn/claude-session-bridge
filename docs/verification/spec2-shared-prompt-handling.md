@@ -13,8 +13,8 @@
 
 | Command | Result | Notes |
 |---|---|---|
-| `node --test test/*.test.mjs` | **PASS** — 69 tests, 69 pass, 0 fail (exit 0) | Formal suite: `protocol.test.mjs` (6), `prompts.test.mjs` (13), `daemon-bridge.test.mjs` (44), `web-api.test.mjs` (6). |
-| `npm test` | **PASS** — 75 tests, 75 pass, 0 fail (exit 0) | Formal suite plus `spike/test/*.test.mjs` (6). |
+| `node --test test/*.test.mjs` | **PASS** — 74 tests, 74 pass, 0 fail (exit 0) | Formal suite: `protocol.test.mjs` (6), `prompts.test.mjs` (14), `daemon-bridge.test.mjs` (47), `web-api.test.mjs` (7). |
+| `npm test` | **PASS** — 80 tests, 80 pass, 0 fail (exit 0) | Formal suite plus `spike/test/*.test.mjs` (6). |
 
 ### Covered automated scenarios
 
@@ -58,6 +58,13 @@ Status: **PASS** — completed at the VS Code UI on the remote host on 2026-12-2
 | Finding | Fix | Verification |
 |---|---|---|
 | After the web API answered a pending permission/`AskUserQuestion`, the extension's prompt card remained interactive even though the worker echo `control_response` was broadcast (the extension only clears its prompt on `control_cancel_request`/user input). | Daemon broadcasts a synthetic stream-json `control_cancel_request` frame to other attached clients on accepted responses (excluding the answering connection) and to all clients on worker-initiated resolution (commit `4e8a050`, test `answering or resolving a prompt cancels the prompt on other clients`). | Automated suite green; manual re-test after daemon restart: extension card auto-dismissed for permission and `AskUserQuestion`, turn completed, duplicate answer 409/ignored. |
+
+### Post-review minor hardening (2026-12-29)
+
+- `pending.questions` is now exposed only for `question`-kind prompts (permission/host prompts with an `input.questions` field serialize `questions: null`).
+- If writing the canonical response to the worker fails, the prompt stays pending (no `answered` broadcast) and the caller gets `{status: "ignored", reason: "worker unavailable"}`, logged as `control_response_write_failed`.
+- Added tests for non-web-answerable `list_pending` views, `control_cancel_ignored` duplicate/unknown cancels, and web respond returning 409 after cancel.
+- Recorded settled prompt-scope and concurrency/access decisions in `docs/requirements.md` §10 open questions 4 and 6.
 
 ### Notes and intentional deferrals
 
