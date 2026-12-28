@@ -86,7 +86,7 @@ function readState(stateFile) {
 }
 
 class TestClient {
-  constructor({ socketPath, stateFile, args, realBinary = fakeWorkerPath, env = {} }) {
+  constructor({ socketPath, stateFile, args, realBinary = fakeWorkerPath, env = {}, autostart = false, stateDir }) {
     this.frames = [];
     this.stderr = '';
     this.waiters = [];
@@ -98,7 +98,8 @@ class TestClient {
       env: {
         ...process.env,
         CSB_SOCKET: socketPath,
-        CSB_DAEMON_AUTOSTART: '0',
+        CSB_DAEMON_AUTOSTART: autostart ? '1' : '0',
+        ...(stateDir ? { CSB_STATE_DIR: stateDir } : {}),
         CSB_DIRENV_LOAD: path.join('/nonexistent', 'csb-direnv-load.sh'),
         CSB_NODE: process.execPath,
         FAKE_STATE_FILE: stateFile,
@@ -1281,4 +1282,147 @@ test('wrapper sources direnv load and falls back to claude on PATH when first ar
   assert.ok(start.args.includes('--some-flag'));
   assert.ok(start.args.includes('--setting-sources=local'));
   assert.equal(start.envMarker, 'direnv-loaded');
+});
+
+test('second daemon exits cleanly and first keeps serving', async (t) => {
+  const daemon = await startDaemon(t);
+  const log2 = path.join(daemon.dir, 'daemon2.log');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const proc2 = spawn(process.execPath, [daemonMainPath, '--socket', daemon.socketPath, '--log', log2, '--no-web'], {
+    env: { ...process.env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderr2 = '';
+  proc2.stderr.on('data', (chunk) => { stderr2 += chunk.toString('utf8'); });
+  const exit2 = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { proc2.kill('SIGKILL'); reject(new Error(`daemon2 exit timeout: ${stderr2}`)); }, 5000);
+    proc2.once('exit', (code, signal) => { clearTimeout(timer); resolve({ code, signal }); });
+    proc2.once('error', (err) => { clearTimeout(timer); reject(err); });
+  });
+  assert.equal(exit2.code, 0, stderr2);
+  const log2Text = fs.readFileSync(log2, 'utf8');
+  assert.match(log2Text, /daemon_already_running/);
+
+  const raw = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw.close());
+  raw.send({ type: 'ping' });
+  await raw.waitFor((message) => message.type === 'pong', 5000, 'pong from first daemon');
+  const log1 = daemon.readLog();
+  assert.equal((log1.match(/daemon_listening/g) || []).length, 1);
+});
+
+test('stale socket and lock are recovered after SIGKILL', async (t) => {
+  const daemon = await startDaemon(t);
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  const lockPath = `${daemon.socketPath}.lock`;
+  await waitFor(() => fs.existsSync(lockPath), 3000, 'lock file');
+  const pid1 = Number(fs.readFileSync(lockPath, 'utf8').trim());
+  assert.equal(pid1, daemon.proc.pid);
+  assert.equal(fs.statSync(lockPath).mode & 0o777, 0o600);
+
+  process.kill(daemon.proc.pid, 'SIGKILL');
+  await new Promise((resolve) => daemon.proc.once('exit', resolve));
+  assert.ok(fs.existsSync(daemon.socketPath), 'socket file remains after SIGKILL');
+  assert.ok(fs.existsSync(lockPath), 'lock file remains after SIGKILL');
+
+  const log2 = path.join(daemon.dir, 'daemon2.log');
+  const proc2 = spawn(process.execPath, [daemonMainPath, '--socket', daemon.socketPath, '--log', log2, '--no-web'], {
+    env: { ...process.env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderr2 = '';
+  proc2.stderr.on('data', (chunk) => { stderr2 += chunk.toString('utf8'); });
+  let exited2 = false;
+  proc2.once('exit', () => { exited2 = true; });
+  t.after(async () => {
+    if (!exited2) {
+      proc2.kill('SIGTERM');
+      await waitFor(() => exited2, 3000, 'proc2 exit').catch(() => {});
+    }
+  });
+  await waitFor(() => fs.existsSync(daemon.socketPath) && (async () => true)() && !exited2 && tryConnect(daemon.socketPath), 5000, 'new daemon socket');
+
+  const raw = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw.close());
+  raw.send({ type: 'ping' });
+  await raw.waitFor((message) => message.type === 'pong', 5000, 'pong from recovered daemon');
+  await waitFor(() => {
+    try { return Number(fs.readFileSync(lockPath, 'utf8').trim()) === proc2.pid; } catch { return false; }
+  }, 3000, 'new lock pid');
+  assert.equal(Number(fs.readFileSync(lockPath, 'utf8').trim()), proc2.pid);
+
+  proc2.kill('SIGTERM');
+  await waitFor(() => exited2, 5000, 'proc2 graceful exit');
+  assert.equal(fs.existsSync(daemon.socketPath), false, 'socket removed on graceful stop');
+  assert.equal(fs.existsSync(lockPath), false, 'lock removed on graceful stop');
+});
+
+test('concurrent wrapper autostart yields one daemon that outlives clients', async (t) => {
+  const stateDir = makeTempDir();
+  const socketPath = path.join(stateDir, 'daemon.sock');
+  const stateFile = path.join(stateDir, 'state.ndjson');
+  const logPath = path.join(stateDir, 'daemon.log');
+  const readDaemonLog = () => {
+    try { return fs.readFileSync(logPath, 'utf8'); } catch { return ''; }
+  };
+  const readLockPid = () => {
+    try { return Number(fs.readFileSync(`${socketPath}.lock`, 'utf8').trim()); } catch { return null; }
+  };
+  let daemonPid = null;
+  t.after(async () => {
+    const pid = daemonPid || readLockPid();
+    if (pid) {
+      try { process.kill(pid, 'SIGTERM'); } catch { /* ignore */ }
+      await waitFor(() => {
+        try { process.kill(pid, 0); return false; } catch { return true; }
+      }, 3000, 'daemon exit').catch(() => {
+        try { process.kill(pid, 'SIGKILL'); } catch { /* ignore */ }
+      });
+    }
+    try { fs.rmSync(stateDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath, stateFile, args: ['--setting-sources=local'], autostart: true, stateDir });
+  const c2 = new TestClient({ socketPath, stateFile, args: ['--setting-sources=local'], autostart: true, stateDir });
+  t.after(() => { c1.kill(); c2.kill(); });
+  await Promise.all([initializeClient(c1, 'init-1'), initializeClient(c2, 'init-2')]);
+  c1.send(userFrame('pid'));
+  c2.send(userFrame('pid'));
+  const [r1, r2] = await Promise.all([
+    c1.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'c1 pid'),
+    c2.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'c2 pid'),
+  ]);
+  const pid1 = r1.result.match(/pid=(\d+)/)[1];
+  const pid2 = r2.result.match(/pid=(\d+)/)[1];
+  assert.notEqual(pid1, pid2);
+
+  await waitFor(() => {
+    const log = readDaemonLog();
+    return (log.match(/daemon_listening/g) || []).length === 1
+      && (log.match(/worker_start /g) || []).length === 2;
+  }, 5000, 'daemon log counts');
+  const log = readDaemonLog();
+  assert.equal((log.match(/daemon_listening/g) || []).length, 1);
+  assert.equal((log.match(/worker_start /g) || []).length, 2);
+
+  c1.endInput();
+  c2.endInput();
+  await Promise.all([c1.waitExit(), c2.waitExit()]);
+  await delay(200);
+  const lockPid = readLockPid();
+  daemonPid = lockPid;
+  assert.ok(Number.isInteger(lockPid) && lockPid > 0);
+  assert.doesNotThrow(() => process.kill(lockPid, 0));
+
+  const raw = new ProtocolClient(socketPath);
+  t.after(() => raw.close());
+  raw.send({ type: 'list_sessions', request_id: 'ls' });
+  const list = await raw.waitFor((message) => message.type === 'session_list' && message.request_id === 'ls', 5000, 'session_list');
+  assert.equal(list.sessions.length, 2);
+  assert.ok(list.sessions.every((session) => session.alive === true));
 });

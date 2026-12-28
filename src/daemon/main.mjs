@@ -69,13 +69,26 @@ process.on('SIGHUP', () => { shutdown('SIGHUP'); });
 
 daemon.start().then(async () => {
   if (!options.webEnabled) return;
-  const { token, source } = resolveWebToken();
-  webServer = new WebServer(daemon, { bind: options.webBind, port: options.webPort, token });
-  await webServer.start();
-  log(`web_token_source ${source}`);
+  try {
+    const { token, source } = resolveWebToken();
+    webServer = new WebServer(daemon, { bind: options.webBind, port: options.webPort, token });
+    await webServer.start();
+    log(`web_token_source ${source}`);
+  } catch (err) {
+    log(`web_start_failed message=${JSON.stringify(String(err.message))}`);
+    try { if (webServer) await webServer.stop(); } catch { /* ignore */ }
+    webServer = null;
+  }
 }).catch((err) => {
+  if (err && err.code === 'EALREADY') {
+    log(`daemon_already_running socket=${options.socketPath}`);
+    if (logStream) logStream.end(() => process.exit(0));
+    else process.exit(0);
+    return;
+  }
   log(`daemon_start_failed message=${JSON.stringify(String(err.message))}`);
-  process.exit(1);
+  if (logStream) logStream.end(() => process.exit(1));
+  else process.exit(1);
 });
 
 // Keep the daemon independent of wrapper stdin/stdout.

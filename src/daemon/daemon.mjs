@@ -5,16 +5,114 @@ import { randomUUID } from 'node:crypto';
 import { MAX_LINE_BYTES, PROTOCOL_VERSION, parseCliArgs, parseJsonLine } from '../shared/protocol.mjs';
 import { Session } from './session.mjs';
 
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function alreadyRunningError() {
+  const err = new Error('daemon already running');
+  err.code = 'EALREADY';
+  return err;
+}
+
 export class Daemon {
   constructor({ socketPath, log, maxLineBytes = MAX_LINE_BYTES }) {
     this.socketPath = socketPath;
+    this.lockPath = `${socketPath}.lock`;
     this.log = log || (() => {});
     this.maxLineBytes = maxLineBytes;
     this.sessions = new Map();
+    this.connections = new Set();
     this.byProviderSession = new Map();
     this.server = null;
     this.nextConnectionId = 1;
     this.shuttingDown = false;
+  }
+
+  probeSocket() {
+    return new Promise((resolve) => {
+      let settled = false;
+      const socket = net.connect(this.socketPath);
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        socket.destroy();
+        resolve(result);
+      };
+      socket.setTimeout(500, () => finish(false));
+      socket.once('connect', () => finish(true));
+      socket.once('error', () => finish(false));
+    });
+  }
+
+  releaseLock() {
+    try {
+      fs.unlinkSync(this.lockPath);
+    } catch (err) {
+      if (err.code !== 'ENOENT') {
+        // Best effort cleanup.
+      }
+    }
+  }
+
+  readLockPid() {
+    try {
+      const text = fs.readFileSync(this.lockPath, 'utf8').trim();
+      if (!text) return { status: 'empty' };
+      const pid = Number(text);
+      if (!Number.isInteger(pid) || pid <= 0) return { status: 'invalid' };
+      return { status: 'ok', pid };
+    } catch (err) {
+      if (err.code === 'ENOENT') return { status: 'missing' };
+      return { status: 'invalid' };
+    }
+  }
+
+  isPidAlive(pid) {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      return err.code === 'EPERM';
+    }
+  }
+
+  async acquireLock() {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      try {
+        const fd = fs.openSync(this.lockPath, 'wx', 0o600);
+        try {
+          fs.writeSync(fd, `${process.pid}\n`);
+        } finally {
+          fs.closeSync(fd);
+        }
+        return;
+      } catch (err) {
+        if (err.code !== 'EEXIST') throw err;
+      }
+
+      let lock = this.readLockPid();
+      if (lock.status === 'empty' || lock.status === 'invalid') {
+        await delay(20);
+        lock = this.readLockPid();
+      }
+      if (lock.status === 'missing') continue;
+      if (lock.status !== 'ok') {
+        if (await this.probeSocket()) throw alreadyRunningError();
+        try {
+          fs.unlinkSync(this.lockPath);
+        } catch (err) {
+          if (err.code !== 'ENOENT') throw err;
+        }
+        continue;
+      }
+      if (this.isPidAlive(lock.pid)) throw alreadyRunningError();
+      if (await this.probeSocket()) throw alreadyRunningError();
+      try {
+        fs.unlinkSync(this.lockPath);
+      } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+      }
+    }
+    throw alreadyRunningError();
   }
 
   bindProviderSession(session, providerSessionId) {
@@ -29,28 +127,52 @@ export class Daemon {
 
   async start() {
     fs.mkdirSync(path.dirname(this.socketPath), { recursive: true, mode: 0o700 });
-    if (fs.existsSync(this.socketPath)) {
-      try {
-        fs.unlinkSync(this.socketPath);
-      } catch (err) {
-        if (err.code !== 'ENOENT') throw err;
-      }
-    }
-
-    this.server = net.createServer((socket) => this.handleConnection(socket));
-    await new Promise((resolve, reject) => {
-      this.server.once('error', reject);
-      this.server.listen(this.socketPath, () => {
-        this.server.off('error', reject);
-        resolve();
-      });
-    });
+    this.lockPath = `${this.socketPath}.lock`;
+    if (await this.probeSocket()) throw alreadyRunningError();
+    await this.acquireLock();
     try {
-      fs.chmodSync(this.socketPath, 0o600);
-    } catch {
-      // Best effort; parent directory is 0700.
+      if (await this.probeSocket()) throw alreadyRunningError();
+      if (fs.existsSync(this.socketPath)) {
+        try {
+          fs.unlinkSync(this.socketPath);
+        } catch (err) {
+          if (err.code !== 'ENOENT') throw err;
+        }
+      }
+
+      const server = net.createServer((socket) => this.handleConnection(socket));
+      this.server = server;
+      await new Promise((resolve, reject) => {
+        const onError = (err) => {
+          server.off('listening', onListening);
+          reject(err);
+        };
+        const onListening = () => {
+          server.off('error', onError);
+          resolve();
+        };
+        server.once('error', onError);
+        server.once('listening', onListening);
+        server.listen(this.socketPath);
+      });
+      server.on('error', (err) => {
+        this.log(`daemon_server_error message=${JSON.stringify(String(err.message))}`);
+      });
+      try {
+        fs.chmodSync(this.socketPath, 0o600);
+      } catch {
+        // Best effort; parent directory is 0700.
+      }
+      this.log(`daemon_listening socket=${this.socketPath} pid=${process.pid}`);
+    } catch (err) {
+      if (this.server) {
+        const server = this.server;
+        this.server = null;
+        await new Promise((resolve) => server.close(() => resolve()));
+      }
+      this.releaseLock();
+      throw err;
     }
-    this.log(`daemon_listening socket=${this.socketPath} pid=${process.pid}`);
   }
 
   handleConnection(socket) {
@@ -60,6 +182,7 @@ export class Daemon {
       session: null,
       buffer: '',
     };
+    this.connections.add(conn);
     socket.setEncoding('utf8');
 
     const closeForOversize = () => {
@@ -92,6 +215,7 @@ export class Daemon {
     });
 
     socket.on('close', () => {
+      this.connections.delete(conn);
       if (conn.session) {
         conn.session.detach(conn);
         conn.session = null;
@@ -273,6 +397,10 @@ export class Daemon {
     this.shuttingDown = true;
     this.log('daemon_stopping');
     for (const session of this.sessions.values()) session.stop();
+    for (const conn of this.connections) {
+      try { conn.socket.destroy(); } catch { /* ignore */ }
+    }
+    this.connections.clear();
     if (this.server) {
       await new Promise((resolve) => this.server.close(() => resolve()));
     }
@@ -281,5 +409,6 @@ export class Daemon {
     } catch {
       // Best effort cleanup.
     }
+    this.releaseLock();
   }
 }
