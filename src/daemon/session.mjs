@@ -364,6 +364,20 @@ export class Session {
       return;
     }
 
+    if (frame.type === 'control_request' && frame.request?.subtype === 'end_session') {
+      this.daemon.log(`end_session_intercepted session=${this.id} client=${conn.id}`);
+      const responseFrame = {
+        type: 'control_response',
+        response: {
+          subtype: 'success',
+          request_id: frame.request_id,
+          response: {},
+        },
+      };
+      this.send(conn, { type: 'frame', frame: JSON.stringify(responseFrame) });
+      return;
+    }
+
     if (frame.type === 'control_request' && frame.request?.subtype === 'initialize') {
       if (this.initialized) {
         this.daemon.log(`client_reinitialize session=${this.id} client=${conn.id}`);

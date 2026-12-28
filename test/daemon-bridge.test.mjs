@@ -1426,3 +1426,51 @@ test('concurrent wrapper autostart yields one daemon that outlives clients', asy
   assert.equal(list.sessions.length, 2);
   assert.ok(list.sessions.every((session) => session.alive === true));
 });
+
+test('client end_session request is intercepted and not forwarded to the worker', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response.response.session_state.session_id;
+  c1.send(userFrame('perm please'));
+  await c1.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'can_use_tool' && frame.request?.tool_name === 'Write',
+    5000,
+    'permission control request',
+  );
+
+  c1.send({
+    type: 'control_request',
+    request_id: 'end-1',
+    request: { subtype: 'end_session', reason: 'host_closing' },
+  });
+  const endResponse = await c1.waitFor(
+    (frame) => frame.type === 'control_response' && frame.response?.request_id === 'end-1',
+    5000,
+    'end_session response',
+  );
+  assert.equal(endResponse.response.subtype, 'success');
+  await delay(100);
+  const state = readState(stateFile);
+  assert.equal(
+    state.filter((item) => item.event === 'unknown_client_frame' && item.frameType === 'control_request').length,
+    0,
+    'end_session must not reach the worker',
+  );
+
+  const raw = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw.close());
+  raw.send({ type: 'session_info', request_id: 'si', providerSessionId: providerId });
+  const info = await raw.waitFor((message) => message.type === 'session_info' && message.request_id === 'si', 5000, 'session_info');
+  assert.equal(info.session.alive, true);
+  assert.equal(info.session.pendingRequests, 1);
+
+  c1.endInput();
+  await c1.waitExit();
+});
