@@ -704,7 +704,7 @@ test('worker exit clears pending and initialized state and records workerExit', 
   const initResponse = await initializeClient(c1, 'init-1');
   const providerId = initResponse.response.response.session_state.session_id;
   c1.send(userFrame('perm please'));
-  await c1.waitFor(
+  const controlRequest = await c1.waitFor(
     (frame) => frame.type === 'control_request' && frame.request?.subtype === 'can_use_tool' && frame.request?.tool_name === 'Write',
     5000,
     'permission control request',
@@ -717,9 +717,30 @@ test('worker exit clears pending and initialized state and records workerExit', 
   assert.equal(before.session.pendingRequests, 1);
   assert.equal(before.session.initialized, true);
 
+  raw.send({
+    type: 'attach',
+    protocol: 2,
+    realBinary: fakeWorkerPath,
+    args: ['--resume', providerId],
+    cwd: repoRoot,
+    env: { FAKE_STATE_FILE: stateFile },
+  });
+  await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'raw attach_ok');
+
   const pid = readState(stateFile).filter((item) => item.event === 'start')[0].pid;
   process.kill(pid, 'SIGKILL');
   await c1.waitExit();
+  const resolved = await raw.waitFor(
+    (message) => message.type === 'pending_resolved' && message.requestId === controlRequest.request_id,
+    5000,
+    'pending_resolved on worker exit',
+  );
+  assert.equal(resolved.outcome, 'worker_exit');
+  assert.equal(resolved.resolvedBy, 'worker_exit');
+  await raw.waitFor((message) => message.type === 'worker_exit', 5000, 'worker_exit message');
+  const resolvedIndex = raw.messages.findIndex((message) => message.type === 'pending_resolved' && message.requestId === controlRequest.request_id);
+  const exitIndex = raw.messages.findIndex((message) => message.type === 'worker_exit');
+  assert.ok(resolvedIndex >= 0 && resolvedIndex < exitIndex, 'pending_resolved must precede worker_exit');
 
   raw.send({ type: 'session_info', request_id: 'si-2', providerSessionId: providerId });
   const after = await raw.waitFor((message) => message.type === 'session_info' && message.request_id === 'si-2', 5000, 'session_info after');
@@ -1730,6 +1751,105 @@ test('late worker stderr after overflow is ignored', async (t) => {
     'stderr from the terminated worker must be ignored',
   );
   session.stop();
+});
+
+function makeCaptureSession(daemonOverrides = {}) {
+  const writes = [];
+  const socket = {
+    destroyed: false, writable: true,
+    write(chunk) { writes.push(JSON.parse(chunk)); },
+    destroy() {}, end() {},
+  };
+  const logLines = [];
+  const daemonStub = {
+    maxLineBytes: 1024 * 1024,
+    log(line) { logLines.push(line); },
+    bindProviderSession() {},
+    ...daemonOverrides,
+  };
+  const session = new Session(daemonStub, { id: 's1', realBinary: process.execPath, args: [], cwd: repoRoot, env: {} });
+  session.alive = true;
+  const writtenToWorker = [];
+  session.worker = { killed: false, stdin: { write(line) { writtenToWorker.push(line); } } };
+  const conn = { id: 7, socket };
+  session.attach(conn);
+  writes.length = 0;
+  return { session, conn, writes, writtenToWorker, logLines };
+}
+
+test('worker control requests are classified and exposed as canonical pending views', () => {
+  const { session } = makeCaptureSession();
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'p1',
+    request: { subtype: 'can_use_tool', tool_name: 'Write', tool_use_id: 'call-1', input: { file_path: '/tmp/a' } },
+  }));
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'q1',
+    request: {
+      subtype: 'can_use_tool', tool_name: 'AskUserQuestion', tool_use_id: 'call-q',
+      input: { questions: [{ question: 'Which?', multiSelect: false }] },
+    },
+  }));
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'h1',
+    request: { subtype: 'hook_callback', callback_id: 'hook_0', input: {} },
+  }));
+
+  const views = session.pendingViews();
+  assert.equal(views.length, 3);
+  assert.deepEqual(
+    views.map((view) => [view.request_id, view.kind, view.answerable_in_web]),
+    [['p1', 'permission', true], ['q1', 'question', true], ['h1', 'host', false]],
+  );
+  assert.deepEqual(session.listWebAnswerablePending().map((pending) => pending.requestId), ['p1', 'q1']);
+});
+
+test('worker resolution and cancel emit pending_resolved events', () => {
+  const { session, writes } = makeCaptureSession();
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'p1',
+    request: { subtype: 'can_use_tool', tool_name: 'Write', tool_use_id: 'call-1', input: {} },
+  }));
+  writes.length = 0;
+  const workerResponse = JSON.stringify({
+    type: 'control_response',
+    response: { subtype: 'success', request_id: 'p1', response: { behavior: 'allow' } },
+  });
+  session.handleWorkerLine(workerResponse);
+  const resolvedEvents = writes.filter((message) => message.type === 'pending_resolved');
+  assert.equal(resolvedEvents.length, 1);
+  assert.equal(resolvedEvents[0].sessionId, 's1');
+  assert.equal(resolvedEvents[0].requestId, 'p1');
+  assert.equal(resolvedEvents[0].kind, 'permission');
+  assert.equal(resolvedEvents[0].subtype, 'can_use_tool');
+  assert.equal(resolvedEvents[0].outcome, 'worker_resolved');
+  assert.equal(resolvedEvents[0].resolvedBy, 'worker');
+  assert.equal(typeof resolvedEvents[0].resolvedAt, 'number');
+
+  writes.length = 0;
+  session.handleWorkerLine(workerResponse);
+  assert.equal(writes.filter((message) => message.type === 'pending_resolved').length, 0);
+  assert.deepEqual(session.pendingViews().map((view) => view.request_id), []);
+
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'q1',
+    request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions: [] } },
+  }));
+  writes.length = 0;
+  session.handleWorkerLine(JSON.stringify({ type: 'control_cancel_request', request_id: 'q1' }));
+  const cancelEvents = writes.filter((message) => message.type === 'pending_resolved');
+  assert.equal(cancelEvents.length, 1);
+  assert.equal(cancelEvents[0].outcome, 'canceled');
+  assert.equal(cancelEvents[0].resolvedBy, 'cancel');
+  const record = session.pending.get('q1');
+  assert.equal(record.canceled, true);
+  assert.equal(typeof record.canceledAt, 'number');
+  assert.deepEqual(session.pendingViews().map((view) => view.request_id), []);
 });
 
 test('resolved and canceled pending requests are pruned from livePendingIds', () => {

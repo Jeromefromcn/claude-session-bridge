@@ -7,6 +7,10 @@ import {
   extractProviderSessionId,
   parseJsonLine,
 } from '../shared/protocol.mjs';
+import {
+  createPendingRecord,
+  serializePendingPrompt,
+} from '../shared/prompts.mjs';
 
 const MAX_EVENTS = 10000;
 const MAX_PENDING = 2000;
@@ -43,6 +47,27 @@ export class Session {
 
   listActivePending() {
     return [...this.pending.values()].filter((pending) => !pending.resolved && !pending.canceled);
+  }
+
+  listWebAnswerablePending() {
+    return this.listActivePending().filter((pending) => pending.answerableInWeb);
+  }
+
+  pendingViews() {
+    return this.listActivePending().map(serializePendingPrompt);
+  }
+
+  broadcastPendingResolved(pending, outcome, resolvedBy) {
+    this.broadcast({
+      type: 'pending_resolved',
+      sessionId: this.id,
+      requestId: pending.requestId,
+      subtype: pending.subtype,
+      kind: pending.kind,
+      outcome,
+      resolvedBy,
+      resolvedAt: pending.resolvedAt ?? pending.canceledAt ?? Date.now(),
+    });
   }
 
   clearLivePending(requestId) {
@@ -95,6 +120,15 @@ export class Session {
       this.workerExit = { code, signal, at: Date.now() };
       this.initialized = false;
       this.initRequestIds.clear();
+      const exitNow = Date.now();
+      for (const pending of this.pending.values()) {
+        if (pending.resolved || pending.canceled) continue;
+        pending.resolved = true;
+        pending.resolvedAt = exitNow;
+        pending.resolvedBy = 'worker_exit';
+        pending.outcome = 'worker_exit';
+        this.broadcastPendingResolved(pending, 'worker_exit', 'worker_exit');
+      }
       this.pending.clear();
       this.stdoutBuffer = '';
       for (const conn of this.clients.values()) {
@@ -318,32 +352,32 @@ export class Session {
           pending.resolved = true;
           pending.resolvedAt = Date.now();
           pending.resolvedBy = 'worker';
+          pending.outcome = 'worker_resolved';
           pending.response = frame;
           this.clearLivePending(requestId);
+          this.broadcastPendingResolved(pending, 'worker_resolved', 'worker');
         }
       }
       if (frame.type === 'control_request' && typeof frame.request_id === 'string') {
-        const pending = {
-          requestId: frame.request_id,
-          raw,
-          frame,
-          subtype: frame.request?.subtype || '',
-          kind: frame.request?.subtype || '',
-          createdAt: Date.now(),
-          resolved: false,
-          canceled: false,
-          response: null,
-        };
+        const pending = createPendingRecord({ raw, frame });
         this.pending.set(frame.request_id, pending);
         if (this.pending.size > MAX_PENDING) {
           const firstKey = this.pending.keys().next().value;
           this.pending.delete(firstKey);
           this.clearLivePending(firstKey);
+          this.daemon.log(`pending_evicted session=${this.id} request=${firstKey}`);
         }
       } else if (frame.type === 'control_cancel_request' && typeof frame.request_id === 'string') {
         const pending = this.pending.get(frame.request_id);
-        if (pending) pending.canceled = true;
-        this.clearLivePending(frame.request_id);
+        if (pending && !pending.resolved && !pending.canceled) {
+          pending.canceled = true;
+          pending.canceledAt = Date.now();
+          this.clearLivePending(frame.request_id);
+          this.broadcastPendingResolved(pending, 'canceled', 'cancel');
+        } else {
+          this.daemon.log(`control_cancel_ignored session=${this.id} request=${frame.request_id}`);
+          this.clearLivePending(frame.request_id);
+        }
       }
     }
 
