@@ -477,6 +477,10 @@ export class Session {
       this.daemon.log(`control_response_invalid session=${this.id} request=${requestId} client=${conn.id} reason=${result.reason}`);
       return { status: 'invalid', reason: result.reason };
     }
+    if (!this.writeToWorker(JSON.stringify(result.frame))) {
+      this.daemon.log(`control_response_write_failed session=${this.id} request=${requestId} client=${conn.id}`);
+      return { status: 'ignored', reason: 'worker unavailable' };
+    }
     const resolvedBy = String(conn.id);
     pending.resolved = true;
     pending.resolvedAt = Date.now();
@@ -484,7 +488,6 @@ export class Session {
     pending.outcome = 'answered';
     pending.response = result.frame;
     this.clearLivePending(requestId);
-    this.writeToWorker(JSON.stringify(result.frame));
     this.broadcastPendingResolved(pending, 'answered', resolvedBy);
     this.broadcastPendingCancel(pending, conn);
     this.daemon.log(`control_response_accepted session=${this.id} request=${requestId} subtype=${pending.subtype} client=${conn.id}`);

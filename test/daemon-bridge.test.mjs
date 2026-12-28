@@ -1864,6 +1864,7 @@ test('resolved and canceled pending requests are pruned from livePendingIds', ()
     env: {},
   });
   session.alive = true;
+  session.worker = { killed: false, stdin: { write() {} } };
   session.attach(conn);
 
   session.handleWorkerLine(JSON.stringify({
@@ -2536,4 +2537,24 @@ test('answering or resolving a prompt cancels the prompt on other clients', () =
     .filter((frame) => frame.type === 'control_cancel_request' && frame.request_id === 'p2');
   assert.equal(cancelsP2(writes).length, 1);
   assert.equal(cancelsP2(writes2).length, 1);
+});
+
+test('worker write failure leaves the prompt pending and does not broadcast resolution', () => {
+  const { session, conn, writes, writtenToWorker, logLines } = makeCaptureSession();
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'p1',
+    request: { subtype: 'can_use_tool', tool_name: 'Write', tool_use_id: 'call-1', input: { file_path: '/tmp/a' } },
+  }));
+  writes.length = 0;
+  session.worker.killed = true;
+
+  const frame = { type: 'control_response', response: { subtype: 'success', request_id: 'p1', response: { behavior: 'allow' } } };
+  const result = session.handleClientControlResponse(conn, JSON.stringify(frame), frame);
+  assert.equal(result.status, 'ignored');
+  assert.equal(result.reason, 'worker unavailable');
+  assert.equal(writtenToWorker.length, 0);
+  assert.ok(session.pendingViews().some((view) => view.request_id === 'p1'));
+  assert.equal(writes.filter((message) => message.type === 'pending_resolved').length, 0);
+  assert.ok(logLines.some((line) => /control_response_write_failed/.test(line) && line.includes('request=p1')));
 });
