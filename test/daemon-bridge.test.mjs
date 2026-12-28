@@ -2485,3 +2485,55 @@ test('malformed control_response envelopes are rejected and never written to the
   assert.ok(logLines.some((line) => /control_response_invalid/.test(line) && line.includes('reason=invalid control_response envelope')));
   assert.ok(session.pendingViews().some((view) => view.request_id === 'p1'));
 });
+
+test('answering or resolving a prompt cancels the prompt on other clients', () => {
+  const { session, conn, writes } = makeCaptureSession();
+  const writes2 = [];
+  const conn2 = {
+    id: 8,
+    socket: {
+      destroyed: false,
+      writable: true,
+      write(chunk) { writes2.push(JSON.parse(chunk)); },
+      destroy() {},
+      end() {},
+    },
+  };
+  session.attach(conn2);
+  writes2.length = 0;
+
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'p1',
+    request: { subtype: 'can_use_tool', tool_name: 'Write', tool_use_id: 'call-1', input: {} },
+  }));
+  writes.length = 0;
+  writes2.length = 0;
+
+  const answer = { type: 'control_response', response: { subtype: 'success', request_id: 'p1', response: { behavior: 'allow' } } };
+  assert.deepEqual(session.handleClientControlResponse(conn, JSON.stringify(answer), answer), { status: 'accepted' });
+  const cancelsFor = (list) => list
+    .filter((message) => message.type === 'frame')
+    .map((message) => JSON.parse(message.frame))
+    .filter((frame) => frame.type === 'control_cancel_request' && frame.request_id === 'p1');
+  assert.equal(cancelsFor(writes2).length, 1);
+  assert.equal(cancelsFor(writes).length, 0);
+
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'p2',
+    request: { subtype: 'can_use_tool', tool_name: 'Write', input: {} },
+  }));
+  writes.length = 0;
+  writes2.length = 0;
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_response',
+    response: { subtype: 'success', request_id: 'p2', response: { behavior: 'allow' } },
+  }));
+  const cancelsP2 = (list) => list
+    .filter((message) => message.type === 'frame')
+    .map((message) => JSON.parse(message.frame))
+    .filter((frame) => frame.type === 'control_cancel_request' && frame.request_id === 'p2');
+  assert.equal(cancelsP2(writes).length, 1);
+  assert.equal(cancelsP2(writes2).length, 1);
+});
