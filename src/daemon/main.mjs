@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { getSocketPath, getStateDir } from '../shared/protocol.mjs';
+import { getMaxLineBytes, getSocketPath, getStateDir } from '../shared/protocol.mjs';
 import { Daemon } from './daemon.mjs';
 import { WebServer } from './web.mjs';
 
@@ -49,7 +49,7 @@ function resolveWebToken() {
   return { token, source: tokenPath };
 }
 
-const daemon = new Daemon({ socketPath: options.socketPath, log });
+const daemon = new Daemon({ socketPath: options.socketPath, log, maxLineBytes: getMaxLineBytes(process.env) });
 let webServer = null;
 
 let stopping = false;

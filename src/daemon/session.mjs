@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import {
+  MAX_LINE_BYTES,
   PROTOCOL_VERSION,
   buildReviveArgs,
   controlResponseMatches,
@@ -16,6 +17,7 @@ export class Session {
     this.daemon = daemon;
     this.id = options.id;
     this.realBinary = options.realBinary;
+    this.maxLineBytes = daemon.maxLineBytes ?? MAX_LINE_BYTES;
     this.args = [...options.args];
     this.cwd = options.cwd;
     this.env = { ...options.env };
@@ -76,7 +78,8 @@ export class Session {
     this.daemon.log(`worker_start session=${this.id} pid=${this.workerPid} cwd=${this.cwd}`);
 
     let exited = false;
-    const finishWorker = (code, signal, errorMessage = null) => {
+    let overflowed = false;
+    const finishWorker = (code, signal, { errorMessage = null, spawnFailure = false } = {}) => {
       if (exited) return;
       exited = true;
       if (this.worker !== worker) return;
@@ -94,19 +97,42 @@ export class Session {
       }
       if (errorMessage !== null) {
         this.daemon.log(`worker_error session=${this.id} message=${JSON.stringify(String(errorMessage))}`);
-        this.broadcast({ type: 'error', message: `failed to start worker: ${errorMessage}` });
+        const message = spawnFailure ? `failed to start worker: ${errorMessage}` : errorMessage;
+        this.broadcast({ type: 'error', message });
       }
       this.daemon.log(`worker_exit session=${this.id} code=${code} signal=${signal}`);
       this.broadcast({ type: 'worker_exit', code, signal });
     };
 
+    const handleOverflow = () => {
+      if (overflowed || exited) return;
+      overflowed = true;
+      this.daemon.log(`worker_stdout_overflow session=${this.id} limit=${this.maxLineBytes}`);
+      try { worker.kill('SIGTERM'); } catch { /* ignore */ }
+      const killTimer = setTimeout(() => {
+        if (worker.exitCode === null && worker.signalCode === null) {
+          try { worker.kill('SIGKILL'); } catch { /* ignore */ }
+        }
+      }, 2000);
+      killTimer.unref();
+      finishWorker(1, null, { errorMessage: 'worker stdout line exceeded limit' });
+    };
+
     worker.stdout.setEncoding('utf8');
-    worker.stdout.on('data', (chunk) => this.handleWorkerStdout(chunk));
+    worker.stdout.on('data', (chunk) => {
+      if (overflowed || exited) return;
+      this.handleWorkerStdout(chunk, handleOverflow);
+    });
     worker.stdout.on('end', () => {
+      if (overflowed || exited) return;
       if (this.stdoutBuffer.trim()) {
         let remainder = this.stdoutBuffer;
         this.stdoutBuffer = '';
         if (remainder.endsWith('\r')) remainder = remainder.slice(0, -1);
+        if (Buffer.byteLength(remainder) > this.maxLineBytes) {
+          handleOverflow();
+          return;
+        }
         this.handleWorkerLine(remainder);
       }
     });
@@ -118,7 +144,7 @@ export class Session {
     });
 
     worker.on('error', (err) => {
-      finishWorker(127, null, err.message);
+      finishWorker(127, null, { errorMessage: err.message, spawnFailure: true });
     });
 
     worker.on('close', (code, signal) => {
@@ -238,15 +264,24 @@ export class Session {
     }
   }
 
-  handleWorkerStdout(chunk) {
+  handleWorkerStdout(chunk, onOverflow = () => {}) {
     this.stdoutBuffer += chunk;
     let newlineIndex;
     while ((newlineIndex = this.stdoutBuffer.indexOf('\n')) >= 0) {
       let line = this.stdoutBuffer.slice(0, newlineIndex);
       this.stdoutBuffer = this.stdoutBuffer.slice(newlineIndex + 1);
       if (line.endsWith('\r')) line = line.slice(0, -1);
+      if (Buffer.byteLength(line) > this.maxLineBytes) {
+        this.stdoutBuffer = '';
+        onOverflow();
+        return;
+      }
       if (!line.trim()) continue;
       this.handleWorkerLine(line);
+    }
+    if (Buffer.byteLength(this.stdoutBuffer) > this.maxLineBytes) {
+      this.stdoutBuffer = '';
+      onOverflow();
     }
   }
 

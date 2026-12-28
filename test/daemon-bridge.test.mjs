@@ -1158,3 +1158,81 @@ test('daemon log contains no env values or frame payloads', async (t) => {
   assert.ok(!log.includes('super-secret-token-value'), 'log must not contain env token');
   assert.ok(!log.includes('private prompt text'), 'log must not contain prompt text');
 });
+
+test('oversized lines close client connection and terminate worker safely', async (t) => {
+  const daemon = await startDaemon(t, { CSB_MAX_LINE_BYTES: '1024' });
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const raw1 = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw1.close());
+  const huge = JSON.stringify({ type: 'ping', pad: 'y'.repeat(2000) });
+  raw1.socket.write(`${huge}\n`);
+  const tooLong = await raw1.waitFor((message) => message.type === 'error' && /line too long/.test(message.message), 5000, 'line too long error');
+  assert.match(tooLong.message, /line too long/);
+  await waitFor(() => raw1.closed, 3000, 'raw1 socket closed');
+
+  const raw2 = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw2.close());
+  raw2.send({ type: 'ping' });
+  await raw2.waitFor((message) => message.type === 'pong', 5000, 'pong on second connection');
+  raw2.send({ type: 'list_sessions', request_id: 'ls' });
+  const list = await raw2.waitFor((message) => message.type === 'session_list' && message.request_id === 'ls', 5000, 'session_list after close');
+  assert.deepEqual(list.sessions, []);
+
+  const parseFrameMessage = (message) => {
+    if (message.type !== 'frame') return null;
+    try { return JSON.parse(message.frame); } catch { return null; }
+  };
+  const raw3 = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw3.close());
+  raw3.send({
+    type: 'attach',
+    protocol: 2,
+    realBinary: fakeWorkerPath,
+    args: ['--setting-sources=local'],
+    cwd: repoRoot,
+    env: { FAKE_STATE_FILE: stateFile },
+  });
+  const attachOk = await raw3.waitFor((message) => message.type === 'attach_ok', 5000, 'attach_ok');
+  raw3.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-1')) });
+  await raw3.waitFor((message) => {
+    const frame = parseFrameMessage(message);
+    return frame?.type === 'control_response' && frame.response?.request_id === 'init-1';
+  }, 5000, 'init response');
+  await waitFor(() => readState(stateFile).some((item) => item.event === 'start'), 3000, 'worker start record');
+  const workerPid = readState(stateFile).find((item) => item.event === 'start').pid;
+
+  raw3.send({ type: 'client_frame', frame: JSON.stringify(userFrame('oversized-output')) });
+  const overflowError = await raw3.waitFor(
+    (message) => message.type === 'error' && /worker stdout line exceeded limit/.test(message.message),
+    5000,
+    'worker overflow error',
+  );
+  assert.match(overflowError.message, /worker stdout line exceeded limit/);
+  const workerExit = await raw3.waitFor((message) => message.type === 'worker_exit', 5000, 'worker_exit');
+  assert.equal(workerExit.code, 1);
+  assert.equal(workerExit.signal, null);
+  const errorIndex = raw3.messages.findIndex((message) => message.type === 'error' && /worker stdout line exceeded limit/.test(message.message));
+  const exitIndex = raw3.messages.findIndex((message) => message.type === 'worker_exit');
+  assert.ok(errorIndex < exitIndex, 'error must precede worker_exit');
+
+  const infoClient = new ProtocolClient(daemon.socketPath);
+  t.after(() => infoClient.close());
+  infoClient.send({ type: 'session_info', request_id: 'si', sessionId: attachOk.sessionId });
+  const info = await infoClient.waitFor((message) => message.type === 'session_info' && message.request_id === 'si', 5000, 'session_info');
+  assert.equal(info.session.alive, false);
+  assert.equal(info.session.pendingRequests, 0);
+  assert.equal(info.session.workerExit.code, 1);
+
+  await waitFor(() => {
+    try {
+      process.kill(workerPid, 0);
+      return false;
+    } catch (err) {
+      return err.code === 'ESRCH';
+    }
+  }, 3000, 'worker process gone');
+});

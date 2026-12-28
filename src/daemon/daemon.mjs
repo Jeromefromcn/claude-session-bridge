@@ -2,13 +2,14 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { PROTOCOL_VERSION, parseCliArgs, parseJsonLine } from '../shared/protocol.mjs';
+import { MAX_LINE_BYTES, PROTOCOL_VERSION, parseCliArgs, parseJsonLine } from '../shared/protocol.mjs';
 import { Session } from './session.mjs';
 
 export class Daemon {
-  constructor({ socketPath, log }) {
+  constructor({ socketPath, log, maxLineBytes = MAX_LINE_BYTES }) {
     this.socketPath = socketPath;
     this.log = log || (() => {});
+    this.maxLineBytes = maxLineBytes;
     this.sessions = new Map();
     this.byProviderSession = new Map();
     this.server = null;
@@ -61,15 +62,32 @@ export class Daemon {
     };
     socket.setEncoding('utf8');
 
+    const closeForOversize = () => {
+      if (conn.closing) return;
+      conn.closing = true;
+      conn.buffer = '';
+      this.log(`client_line_too_long client=${conn.id} limit=${this.maxLineBytes}`);
+      this.send(conn, { type: 'error', message: 'line too long' });
+      try { socket.end(); } catch { /* ignore */ }
+    };
+
     socket.on('data', (chunk) => {
+      if (conn.closing) return;
       conn.buffer += chunk;
       let newlineIndex;
       while ((newlineIndex = conn.buffer.indexOf('\n')) >= 0) {
         let line = conn.buffer.slice(0, newlineIndex);
         conn.buffer = conn.buffer.slice(newlineIndex + 1);
         if (line.endsWith('\r')) line = line.slice(0, -1);
+        if (Buffer.byteLength(line) > this.maxLineBytes) {
+          closeForOversize();
+          return;
+        }
         if (!line.trim()) continue;
         this.handleConnectionLine(conn, line);
+      }
+      if (Buffer.byteLength(conn.buffer) > this.maxLineBytes) {
+        closeForOversize();
       }
     });
 
