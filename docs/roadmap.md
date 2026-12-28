@@ -44,7 +44,7 @@ implementation sessions can pick up one phase at a time.
 ## Phase progress
 
 - [x] Spec 1 — Core session bridge
-- [ ] Spec 2 — Shared prompt/control-request handling
+- [x] Spec 2 — Shared prompt/control-request handling
 - [ ] Spec 3 — `/bgs` visibility command
 - [ ] Spec 4 — Minimal mobile web UI/API
 - [ ] Spec 5 — Hardening, deployment and compatibility
@@ -54,7 +54,7 @@ implementation sessions can pick up one phase at a time.
 | Order | Phase | Depends on | Status |
 |---:|---|---|---|
 | 1 | Spec 1 — Core session bridge | — | Done — automated tests + manual real-extension verification recorded 2026-12-28 |
-| 2 | Spec 2 — Shared prompt/control-request handling | Spec 1 | Automated tests pass 2026-12-28; manual real-extension verification pending |
+| 2 | Spec 2 — Shared prompt/control-request handling | Spec 1 | Done — automated tests + manual real-extension verification recorded 2026-12-29 |
 | 3 | Spec 3 — `/bgs` visibility command | Spec 1 (uses Spec 2 replay semantics) | Not started |
 | 4 | Spec 4 — Minimal mobile web UI/API | Spec 2, Spec 3 | Prototype exists; lacks `/bgs` filtering and scope tightening |
 | 5 | Spec 5 — Hardening, deployment and compatibility | Spec 1; integrate S2–S4 | Partially started (basic security/tests); deployment/restart policy pending |
