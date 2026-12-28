@@ -139,6 +139,7 @@ export class Session {
 
     worker.stderr.setEncoding('utf8');
     worker.stderr.on('data', (chunk) => {
+      if (exited || this.worker !== worker) return;
       this.stderrTail = (this.stderrTail + chunk).slice(-MAX_STDERR_TAIL);
       this.broadcast({ type: 'stderr', data: chunk });
     });

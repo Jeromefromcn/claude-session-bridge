@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Daemon } from '../src/daemon/daemon.mjs';
+import { Session } from '../src/daemon/session.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -1683,4 +1684,42 @@ test('revive detaches lingering clients from a dead worker session', async (t) =
     5000,
     'detached client can reattach',
   );
+});
+
+test('late worker stderr after overflow is ignored', async (t) => {
+  const workerScript = `
+    process.stdout.write('x'.repeat(4096) + '\\n');
+    process.on('SIGTERM', () => {
+      setTimeout(() => { process.stderr.write('late-stderr\\n'); process.exit(0); }, 100);
+    });
+    setInterval(() => {}, 1000);
+  `;
+  const written = [];
+  const socket = {
+    destroyed: false,
+    writable: true,
+    write(chunk) { written.push(JSON.parse(chunk)); },
+    destroy() {},
+    end() {},
+  };
+  const conn = { id: 1, socket };
+  const daemonStub = { maxLineBytes: 1024, log() {}, bindProviderSession() {} };
+  const session = new Session(daemonStub, {
+    id: 's1',
+    realBinary: process.execPath,
+    args: ['-e', workerScript],
+    cwd: repoRoot,
+    env: { ...process.env },
+  });
+  session.startWorker();
+  session.attach(conn);
+  await waitFor(() => written.some((message) => message.type === 'worker_exit'), 3000, 'worker_exit after overflow');
+  await delay(300);
+  assert.ok(written.some((message) => message.type === 'error' && /worker stdout line exceeded limit/.test(message.message)));
+  assert.equal(
+    written.filter((message) => message.type === 'stderr' && String(message.data).includes('late-stderr')).length,
+    0,
+    'stderr from the terminated worker must be ignored',
+  );
+  session.stop();
 });
