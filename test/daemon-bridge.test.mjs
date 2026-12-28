@@ -2558,3 +2558,58 @@ test('worker write failure leaves the prompt pending and does not broadcast reso
   assert.equal(writes.filter((message) => message.type === 'pending_resolved').length, 0);
   assert.ok(logLines.some((line) => /control_response_write_failed/.test(line) && line.includes('request=p1')));
 });
+
+test('list_pending marks dialog and host control requests as not answerable in web', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response.response.session_state.session_id;
+  c1.send(userFrame('dialog please'));
+  const dialog = await c1.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'request_user_dialog',
+    5000,
+    'dialog request',
+  );
+  c1.send(userFrame('hook please'));
+  const hook = await c1.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'hook_callback',
+    5000,
+    'hook request',
+  );
+
+  const raw = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw.close());
+  raw.send({ type: 'session_info', request_id: 'si-1', providerSessionId: providerId });
+  const info = await raw.waitFor((message) => message.type === 'session_info' && message.request_id === 'si-1', 5000, 'session_info');
+  raw.send({ type: 'list_pending', request_id: 'lp-1', sessionId: info.session.id });
+  const list = await raw.waitFor((message) => message.type === 'pending_list' && message.request_id === 'lp-1', 5000, 'pending_list');
+  assert.equal(list.pending.length, 2);
+  const dialogView = list.pending.find((view) => view.request_id === dialog.request_id);
+  const hookView = list.pending.find((view) => view.request_id === hook.request_id);
+  assert.equal(dialogView.kind, 'dialog');
+  assert.equal(dialogView.answerable_in_web, false);
+  assert.equal(hookView.kind, 'host');
+  assert.equal(hookView.answerable_in_web, false);
+});
+
+test('duplicate and unknown control_cancel_request frames log control_cancel_ignored', () => {
+  const { session, logLines } = makeCaptureSession();
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'h1',
+    request: { subtype: 'hook_callback', input: {} },
+  }));
+  session.handleWorkerLine(JSON.stringify({ type: 'control_cancel_request', request_id: 'h1' }));
+  session.handleWorkerLine(JSON.stringify({ type: 'control_cancel_request', request_id: 'h1' }));
+  session.handleWorkerLine(JSON.stringify({ type: 'control_cancel_request', request_id: 'missing' }));
+  const ignored = logLines.filter((line) => /control_cancel_ignored/.test(line));
+  assert.equal(ignored.length, 2);
+  assert.ok(ignored.some((line) => line.includes('request=h1')));
+  assert.ok(ignored.some((line) => line.includes('request=missing')));
+});

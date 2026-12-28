@@ -474,3 +474,32 @@ test('web respond validation and conflict mapping', async (t) => {
   client.endInput();
   await client.exitPromise;
 });
+
+test('web respond returns 409 after a prompt is canceled', async (t) => {
+  const daemon = await startDaemonWithWeb(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => client.kill());
+  await initializeClient(client, 'init-1');
+
+  client.send(userFrame('cancelreq please'));
+  const request = await client.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'can_use_tool' && frame.request?.tool_name === 'Write',
+    5000,
+    'cancel request',
+  );
+  await client.waitFor((frame) => frame.type === 'control_cancel_request' && frame.request_id === request.request_id, 5000, 'cancel frame');
+  const sessionId = (await apiFetch(daemon.webUrl, '/api/sessions')).data.sessions[0].id;
+  const detail = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}`);
+  assert.equal(detail.data.pending.length, 0);
+
+  const responded = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/respond`, {
+    method: 'POST',
+    body: { request_id: request.request_id, decision: 'allow' },
+  });
+  assert.equal(responded.status, 409);
+  assert.equal(responded.data.error, 'prompt is no longer pending');
+
+  client.endInput();
+  await client.exitPromise;
+});
