@@ -905,11 +905,19 @@ test('spawn failure reports error and exits non-zero', async (t) => {
   const info = await infoClient.waitFor((message) => message.type === 'session_info' && message.request_id === 'si', 5000, 'session_info');
   assert.equal(info.session.alive, false);
 
-  const c = new TestClient({ socketPath: daemon.socketPath, stateFile: path.join(daemon.dir, 'state.ndjson'), args: ['--setting-sources=local'], realBinary: '/nonexistent/claude', env: { PATH: path.join(daemon.dir, 'empty-path') } });
-  fs.mkdirSync(path.join(daemon.dir, 'empty-path'), { recursive: true });
-  c.endInput();
-  const exit = await c.waitExit();
+  const emptyPath = path.join(daemon.dir, 'empty-path');
+  fs.mkdirSync(emptyPath, { recursive: true });
+  const c = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile: path.join(daemon.dir, 'state.ndjson'),
+    args: ['--setting-sources=local'],
+    realBinary: '/nonexistent/claude',
+    env: { PATH: emptyPath },
+  });
+  t.after(() => c.kill());
+  const exit = await c.waitExit(5000);
   assert.notEqual(exit.code, 0);
+  assert.match(c.stderr, /claude executable not found/);
 });
 
 test('pending control request is replayed after reattach initialize response', async (t) => {
