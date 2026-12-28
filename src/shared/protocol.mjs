@@ -1,7 +1,46 @@
 import os from 'node:os';
 import path from 'node:path';
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
+export const MAX_LINE_BYTES = 32 * 1024 * 1024;
+
+export function getMaxLineBytes(env = process.env) {
+  const raw = env.CSB_MAX_LINE_BYTES;
+  if (raw === undefined || raw === null || raw === '') return MAX_LINE_BYTES;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) return MAX_LINE_BYTES;
+  return value;
+}
+
+function nonEmptyString(value) {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+export function extractProviderSessionId(frame) {
+  if (!frame || typeof frame !== 'object') return null;
+  return (
+    nonEmptyString(frame.session_id)
+    || nonEmptyString(frame.session_state?.session_id)
+    || nonEmptyString(frame.response?.response?.session_state?.session_id)
+    || null
+  );
+}
+
+export function buildReviveArgs(args, providerSessionId) {
+  const result = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--continue' || arg === '-c') continue;
+    if (arg === '--session-id' || arg === '--resume') {
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--session-id=') || arg.startsWith('--resume=')) continue;
+    result.push(arg);
+  }
+  result.push('--resume', providerSessionId);
+  return result;
+}
 
 export function getStateDir(env = process.env) {
   if (env.CSB_STATE_DIR) return env.CSB_STATE_DIR;
