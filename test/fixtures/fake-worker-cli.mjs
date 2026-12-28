@@ -32,7 +32,7 @@ let requestCounter = 0;
 const pendingRequests = new Map();
 const messageHistory = [];
 
-record('start', { sessionId, resume: resumeId, args });
+record('start', { sessionId, resume: resumeId, args, envMarker: process.env.CSB_TEST_MARKER ?? null });
 
 function writeFrame(frame) {
   process.stdout.write(JSON.stringify(frame) + '\n');
@@ -88,6 +88,26 @@ function handleUserMessage(frame) {
   if (firstTurn) {
     firstTurn = false;
     writeFrame({ type: 'system', subtype: 'init', session_id: sessionId, pid: process.pid });
+  }
+
+  if (text.includes('malformed-output')) {
+    process.stdout.write('not-json-{{{' + '\n');
+    emitAssistant('malformed-ok');
+    emitResult('malformed-ok');
+    return;
+  }
+
+  if (text.includes('oversized-output')) {
+    emitAssistant('x'.repeat(4096));
+    emitResult('oversized-done');
+    return;
+  }
+
+  if (text.includes('future-frame')) {
+    writeFrame({ type: 'future_worker_frame', payload: { value: 1 } });
+    emitAssistant('future-ok');
+    emitResult('future-ok');
+    return;
   }
 
   if (text.includes('slow')) {
@@ -206,11 +226,17 @@ process.stdin.on('data', (chunk) => {
   inputBuffer += chunk;
   let newlineIndex;
   while ((newlineIndex = inputBuffer.indexOf('\n')) >= 0) {
-    const line = inputBuffer.slice(0, newlineIndex);
+    let line = inputBuffer.slice(0, newlineIndex);
     inputBuffer = inputBuffer.slice(newlineIndex + 1);
+    if (line.endsWith('\r')) line = line.slice(0, -1);
     if (!line.trim()) continue;
     let frame;
-    try { frame = JSON.parse(line); } catch { continue; }
+    try {
+      frame = JSON.parse(line);
+    } catch {
+      record('raw_line', { line });
+      continue;
+    }
 
     if (frame.type === 'control_request' && frame.request?.subtype === 'initialize') {
       record('initialize', { requestId: frame.request_id });
@@ -223,6 +249,8 @@ process.stdin.on('data', (chunk) => {
       handleUserMessage(frame);
     } else if (frame.type === 'control_response') {
       handleControlResponse(frame);
+    } else {
+      record('unknown_client_frame', { frameType: frame.type });
     }
   }
 });

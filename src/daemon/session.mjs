@@ -104,8 +104,9 @@ export class Session {
     worker.stdout.on('data', (chunk) => this.handleWorkerStdout(chunk));
     worker.stdout.on('end', () => {
       if (this.stdoutBuffer.trim()) {
-        const remainder = this.stdoutBuffer;
+        let remainder = this.stdoutBuffer;
         this.stdoutBuffer = '';
+        if (remainder.endsWith('\r')) remainder = remainder.slice(0, -1);
         this.handleWorkerLine(remainder);
       }
     });
@@ -241,14 +242,18 @@ export class Session {
     this.stdoutBuffer += chunk;
     let newlineIndex;
     while ((newlineIndex = this.stdoutBuffer.indexOf('\n')) >= 0) {
-      const line = this.stdoutBuffer.slice(0, newlineIndex);
+      let line = this.stdoutBuffer.slice(0, newlineIndex);
       this.stdoutBuffer = this.stdoutBuffer.slice(newlineIndex + 1);
-      if (line.length === 0) continue;
+      if (line.endsWith('\r')) line = line.slice(0, -1);
+      if (!line.trim()) continue;
       this.handleWorkerLine(line);
     }
   }
 
-  handleWorkerLine(raw) {
+  handleWorkerLine(rawLine) {
+    let raw = rawLine;
+    if (raw.endsWith('\r')) raw = raw.slice(0, -1);
+    if (!raw.trim()) return;
     const frame = parseJsonLine(raw);
     this.recordEvent('out', raw, frame);
 
@@ -308,7 +313,10 @@ export class Session {
     }
   }
 
-  handleClientFrame(conn, raw) {
+  handleClientFrame(conn, rawLine) {
+    let raw = rawLine;
+    if (raw.endsWith('\r')) raw = raw.slice(0, -1);
+    if (!raw.trim()) return;
     const frame = parseJsonLine(raw);
     if (!frame) {
       this.writeToWorker(raw);

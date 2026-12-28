@@ -1000,3 +1000,161 @@ test('pending control request is replayed after reattach initialize response', a
   c1.endInput();
   await c1.waitExit();
 });
+
+test('malformed and unknown frames pass through without corrupting streams', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const raw = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw.close());
+  raw.socket.write('not json\n');
+  const invalidError = await raw.waitFor((message) => message.type === 'error', 5000, 'invalid JSON error');
+  assert.match(invalidError.message, /json/i);
+  raw.send({ type: 'ping' });
+  await raw.waitFor((message) => message.type === 'pong', 5000, 'pong after invalid JSON');
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response.response.session_state.session_id;
+
+  c1.proc.stdin.write('not json\n');
+  await waitFor(() => readState(stateFile).some((item) => item.event === 'raw_line' && item.line === 'not json'), 3000, 'raw_line event');
+
+  c1.send(userFrame('pid'));
+  await c1.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'pid after raw line');
+
+  c1.send({ type: 'future_client_frame', value: 7 });
+  await waitFor(
+    () => readState(stateFile).some((item) => item.event === 'unknown_client_frame' && item.frameType === 'future_client_frame'),
+    3000,
+    'unknown_client_frame event',
+  );
+  c1.send(userFrame('pid'));
+  await waitFor(
+    () => c1.frames.filter((frame) => frame.type === 'result' && String(frame.result).startsWith('pid=')).length >= 2,
+    3000,
+    'second pid result',
+  );
+
+  c1.send(userFrame('future-frame'));
+  const futureFrame = await c1.waitFor(
+    (frame) => frame.type === 'future_worker_frame' && frame.payload?.value === 1,
+    5000,
+    'future worker frame',
+  );
+  assert.deepEqual(futureFrame.payload, { value: 1 });
+  await c1.waitFor((frame) => isResult(frame, 'future-ok'), 5000, 'future result');
+
+  const parseFrameMessage = (message) => {
+    if (message.type !== 'frame') return null;
+    try { return JSON.parse(message.frame); } catch { return null; }
+  };
+  const raw2 = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw2.close());
+  raw2.send({
+    type: 'attach',
+    protocol: 2,
+    realBinary: fakeWorkerPath,
+    args: ['--resume', providerId],
+    cwd: repoRoot,
+    env: { FAKE_STATE_FILE: stateFile },
+  });
+  await raw2.waitFor((message) => message.type === 'attach_ok', 5000, 'attach_ok');
+  raw2.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-raw-9')) });
+  await raw2.waitFor((message) => {
+    const frame = parseFrameMessage(message);
+    return frame?.type === 'control_response' && frame.response?.request_id === 'init-raw-9';
+  }, 5000, 'init response');
+
+  raw2.send({ type: 'client_frame', frame: JSON.stringify(userFrame('malformed-output')) });
+  await raw2.waitFor((message) => message.type === 'frame' && message.frame === 'not-json-{{{', 5000, 'raw malformed worker line');
+  await raw2.waitFor((message) => {
+    const frame = parseFrameMessage(message);
+    return frame?.type === 'result' && frame.result === 'malformed-ok';
+  }, 5000, 'malformed result');
+
+  raw2.send({ type: 'client_frame', frame: JSON.stringify(userFrame('pid')) });
+  await raw2.waitFor((message) => {
+    const frame = parseFrameMessage(message);
+    return frame?.type === 'result' && String(frame.result).startsWith('pid=');
+  }, 5000, 'pid after malformed output');
+
+  c1.endInput();
+  await c1.waitExit();
+});
+
+test('partial lines and CRLF are handled on client streams', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  await initializeClient(c1, 'init-1');
+  const line = JSON.stringify(userFrame('pid'));
+  c1.proc.stdin.write(line.slice(0, 12));
+  await delay(30);
+  c1.proc.stdin.write(`${line.slice(12)}\r\n`);
+  await c1.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'pid result');
+
+  const raw = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw.close());
+  raw.socket.write('{"type":"pi');
+  await delay(30);
+  raw.socket.write('ng"}\r\n');
+  await raw.waitFor((message) => message.type === 'pong', 5000, 'pong');
+
+  c1.endInput();
+  await c1.waitExit();
+});
+
+test('daemon log contains no env values or frame payloads', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (typeof value === 'string') env[key] = value;
+  }
+  env.ANTHROPIC_AUTH_TOKEN = 'super-secret-token-value';
+  env.FAKE_STATE_FILE = stateFile;
+
+  const parseFrameMessage = (message) => {
+    if (message.type !== 'frame') return null;
+    try { return JSON.parse(message.frame); } catch { return null; }
+  };
+  const raw = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw.close());
+  raw.send({
+    type: 'attach',
+    protocol: 2,
+    realBinary: fakeWorkerPath,
+    args: ['--setting-sources=local'],
+    cwd: repoRoot,
+    env,
+  });
+  await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'attach_ok');
+  raw.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-1')) });
+  await raw.waitFor((message) => {
+    const frame = parseFrameMessage(message);
+    return frame?.type === 'control_response' && frame.response?.request_id === 'init-1';
+  }, 5000, 'init response');
+  raw.send({ type: 'client_frame', frame: JSON.stringify(userFrame('private prompt text')) });
+  await raw.waitFor((message) => {
+    const frame = parseFrameMessage(message);
+    return frame?.type === 'result' && frame.result === 'echo:private prompt text';
+  }, 5000, 'echo result');
+  await delay(50);
+  const log = daemon.readLog();
+  assert.ok(!log.includes('super-secret-token-value'), 'log must not contain env token');
+  assert.ok(!log.includes('private prompt text'), 'log must not contain prompt text');
+});

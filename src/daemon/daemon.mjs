@@ -65,8 +65,9 @@ export class Daemon {
       conn.buffer += chunk;
       let newlineIndex;
       while ((newlineIndex = conn.buffer.indexOf('\n')) >= 0) {
-        const line = conn.buffer.slice(0, newlineIndex);
+        let line = conn.buffer.slice(0, newlineIndex);
         conn.buffer = conn.buffer.slice(newlineIndex + 1);
+        if (line.endsWith('\r')) line = line.slice(0, -1);
         if (!line.trim()) continue;
         this.handleConnectionLine(conn, line);
       }
