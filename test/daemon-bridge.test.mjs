@@ -86,7 +86,7 @@ function readState(stateFile) {
 }
 
 class TestClient {
-  constructor({ socketPath, stateFile, args }) {
+  constructor({ socketPath, stateFile, args, realBinary = fakeWorkerPath, env = {} }) {
     this.frames = [];
     this.stderr = '';
     this.waiters = [];
@@ -94,7 +94,7 @@ class TestClient {
     this.exitPromise = new Promise((resolve) => {
       this.exitResolve = resolve;
     });
-    this.proc = spawn('bash', [wrapperPath, fakeWorkerPath, ...args], {
+    this.proc = spawn('/bin/bash', [wrapperPath, realBinary, ...args], {
       env: {
         ...process.env,
         CSB_SOCKET: socketPath,
@@ -102,6 +102,7 @@ class TestClient {
         CSB_DIRENV_LOAD: path.join('/nonexistent', 'csb-direnv-load.sh'),
         CSB_NODE: process.execPath,
         FAKE_STATE_FILE: stateFile,
+        ...env,
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -725,4 +726,185 @@ test('worker exit clears pending and initialized state and records workerExit', 
   assert.equal(after.session.workerExit.signal, 'SIGKILL');
   assert.equal(after.session.workerExit.code, null);
   assert.equal(typeof after.session.workerExit.at, 'number');
+});
+
+test('revive normalizes conversation flags to --resume', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local', '--continue'] });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response.response.session_state.session_id;
+  c1.send(userFrame('pid'));
+  const first = await c1.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'first pid');
+  const firstPid = Number(first.result.match(/pid=(\d+)/)[1]);
+  c1.endInput();
+  await c1.waitExit();
+
+  process.kill(firstPid, 'SIGKILL');
+  await waitFor(() => daemon.readLog().includes('worker_exit'), 3000, 'worker exit');
+
+  const c2 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--resume', providerId] });
+  t.after(() => c2.kill());
+  await initializeClient(c2, 'init-2');
+  c2.send(userFrame('pid'));
+  await c2.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'second pid');
+  const starts = readState(stateFile).filter((item) => item.event === 'start');
+  assert.equal(starts.length, 2);
+  const reviveArgs = starts[1].args;
+  const resumeIndex = reviveArgs.indexOf('--resume');
+  assert.ok(resumeIndex >= 0);
+  assert.equal(reviveArgs[resumeIndex + 1], providerId);
+  assert.ok(!reviveArgs.includes('--continue'));
+  assert.ok(reviveArgs.includes('--setting-sources=local'));
+  assert.match(daemon.readLog(), /reason=revive/);
+  c2.endInput();
+  await c2.waitExit();
+});
+
+test('dead session without provider id refuses revive', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const raw1 = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw1.close());
+  raw1.send({
+    type: 'attach',
+    protocol: 2,
+    realBinary: fakeWorkerPath,
+    args: ['--setting-sources=local'],
+    cwd: repoRoot,
+    env: { FAKE_STATE_FILE: stateFile },
+  });
+  const attachOk = await raw1.waitFor((message) => message.type === 'attach_ok', 5000, 'attach_ok');
+  const daemonSessionId = attachOk.sessionId;
+  await waitFor(() => readState(stateFile).some((item) => item.event === 'start'), 3000, 'worker start record');
+  const pid = readState(stateFile).filter((item) => item.event === 'start')[0].pid;
+  process.kill(pid, 'SIGKILL');
+
+  const rawPoll = new ProtocolClient(daemon.socketPath);
+  t.after(() => rawPoll.close());
+  await waitFor(async () => {
+    rawPoll.send({ type: 'session_info', request_id: 'poll', sessionId: daemonSessionId });
+    try {
+      const info = await rawPoll.waitFor(
+        (message) => message.type === 'session_info' && message.request_id === 'poll' && message.session.alive === false,
+        100,
+        'dead session_info',
+      );
+      return !info.session.alive;
+    } catch {
+      rawPoll.messages = rawPoll.messages.filter((message) => message.request_id !== 'poll');
+      return false;
+    }
+  }, 3000, 'session dead');
+
+  const raw2 = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw2.close());
+  raw2.send({
+    type: 'attach',
+    protocol: 2,
+    realBinary: fakeWorkerPath,
+    args: ['--resume', daemonSessionId],
+    cwd: repoRoot,
+    env: { FAKE_STATE_FILE: stateFile },
+  });
+  const errorMessage = await raw2.waitFor((message) => message.type === 'error', 5000, 'revive refused error');
+  assert.match(errorMessage.message, /resume/i);
+  assert.equal(readState(stateFile).filter((item) => item.event === 'start').length, 1);
+});
+
+test('session started with --session-id is matched by provider id on reattach', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local', '--session-id', 'fixed-session-id'] });
+  t.after(() => c1.kill());
+  await initializeClient(c1, 'init-1');
+  c1.send(userFrame('pid'));
+  const first = await c1.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'first pid');
+  const firstPid = first.result.match(/pid=(\d+)/)[1];
+  c1.endInput();
+  await c1.waitExit();
+  await delay(100);
+
+  const c2 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--resume', 'fixed-session-id'] });
+  t.after(() => c2.kill());
+  await initializeClient(c2, 'init-2');
+  c2.send(userFrame('pid'));
+  const second = await c2.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'second pid');
+  assert.equal(second.result.match(/pid=(\d+)/)[1], firstPid);
+  assert.equal(readState(stateFile).filter((item) => item.event === 'start').length, 1);
+  c2.endInput();
+  await c2.waitExit();
+});
+
+test('unknown resume creates a new session from transcript', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--resume', 'unknown-provider-id'] });
+  t.after(() => c1.kill());
+  await initializeClient(c1, 'init-1');
+  c1.send(userFrame('pid'));
+  await c1.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'pid result');
+  const starts = readState(stateFile).filter((item) => item.event === 'start');
+  assert.equal(starts.length, 1);
+  const resumeIndex = starts[0].args.indexOf('--resume');
+  assert.ok(resumeIndex >= 0);
+  assert.equal(starts[0].args[resumeIndex + 1], 'unknown-provider-id');
+  c1.endInput();
+  await c1.waitExit();
+});
+
+test('spawn failure reports error and exits non-zero', async (t) => {
+  const daemon = await startDaemon(t);
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const raw = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw.close());
+  raw.send({
+    type: 'attach',
+    protocol: 2,
+    realBinary: '/nonexistent/claude',
+    args: ['--setting-sources=local'],
+    cwd: repoRoot,
+    env: {},
+  });
+  const attachOk = await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'attach_ok');
+  const errorMessage = await raw.waitFor((message) => message.type === 'error' && /failed to start worker/.test(message.message), 5000, 'spawn error');
+  assert.match(errorMessage.message, /failed to start worker/);
+  const workerExit = await raw.waitFor((message) => message.type === 'worker_exit', 5000, 'worker_exit');
+  assert.equal(workerExit.code, 127);
+  assert.equal(workerExit.signal, null);
+  const errorIndex = raw.messages.findIndex((message) => message.type === 'error' && /failed to start worker/.test(message.message));
+  const exitIndex = raw.messages.findIndex((message) => message.type === 'worker_exit');
+  assert.ok(errorIndex < exitIndex, 'error must be sent before worker_exit');
+
+  const infoClient = new ProtocolClient(daemon.socketPath);
+  t.after(() => infoClient.close());
+  infoClient.send({ type: 'session_info', request_id: 'si', sessionId: attachOk.sessionId });
+  const info = await infoClient.waitFor((message) => message.type === 'session_info' && message.request_id === 'si', 5000, 'session_info');
+  assert.equal(info.session.alive, false);
+
+  const c = new TestClient({ socketPath: daemon.socketPath, stateFile: path.join(daemon.dir, 'state.ndjson'), args: ['--setting-sources=local'], realBinary: '/nonexistent/claude', env: { PATH: path.join(daemon.dir, 'empty-path') } });
+  fs.mkdirSync(path.join(daemon.dir, 'empty-path'), { recursive: true });
+  c.endInput();
+  const exit = await c.waitExit();
+  assert.notEqual(exit.code, 0);
 });

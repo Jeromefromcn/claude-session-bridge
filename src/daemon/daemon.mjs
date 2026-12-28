@@ -209,7 +209,10 @@ export class Daemon {
         reason = 'reattach';
       } else if (session && !session.alive) {
         reason = 'revive';
-        session.reviveWithResume(resumeId);
+        if (!session.reviveWithResume()) {
+          this.send(conn, { type: 'error', message: 'cannot resume dead session: no provider session id' });
+          return;
+        }
       } else {
         reason = 'resume_new';
         session = new Session(this, {

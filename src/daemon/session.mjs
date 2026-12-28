@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process';
 import {
   PROTOCOL_VERSION,
+  buildReviveArgs,
   controlResponseMatches,
   extractProviderSessionId,
-  parseCliArgs,
   parseJsonLine,
 } from '../shared/protocol.mjs';
 
@@ -131,20 +131,17 @@ export class Session {
     });
   }
 
-  reviveWithResume(resumeId) {
-    if (this.alive) return;
+  reviveWithResume() {
+    if (this.alive) return false;
+    if (!this.providerSessionId) return false;
     this.clients.clear();
     this.pending.clear();
     this.initialized = false;
     this.initRequestIds.clear();
-    if (resumeId) this.providerSessionId = this.providerSessionId || resumeId;
-    const parsed = parseCliArgs(this.args);
-    let spawnArgs = this.args;
-    if (!parsed.resumeId && !parsed.continueConversation && this.providerSessionId) {
-      spawnArgs = [...this.args, '--resume', this.providerSessionId];
-    }
+    const spawnArgs = buildReviveArgs(this.args, this.providerSessionId);
     this.resumeCount += 1;
     this.startWorker(spawnArgs);
+    return true;
   }
 
   attach(conn) {
