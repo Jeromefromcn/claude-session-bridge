@@ -6,6 +6,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Daemon } from '../src/daemon/daemon.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -1504,4 +1505,111 @@ test('wrapper sets offline defaults for nonessential traffic, telemetry, and aut
   });
   c.endInput();
   await c.waitExit();
+});
+
+test('concurrent daemons recover one stale lock and socket owner', async (t) => {
+  const first = await startDaemon(t);
+  t.after(() => {
+    try { fs.rmSync(first.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  const lockPath = `${first.socketPath}.lock`;
+  await waitFor(() => fs.existsSync(lockPath), 3000, 'initial lock file');
+  process.kill(first.proc.pid, 'SIGKILL');
+  await new Promise((resolve) => first.proc.once('exit', resolve));
+  assert.ok(fs.existsSync(first.socketPath), 'stale socket exists');
+  assert.ok(fs.existsSync(lockPath), 'stale lock exists');
+
+  const logs = [path.join(first.dir, 'daemon-a.log'), path.join(first.dir, 'daemon-b.log')];
+  const spawnOne = (logPath) => {
+    const proc = spawn(process.execPath, [daemonMainPath, '--socket', first.socketPath, '--log', logPath, '--no-web'], {
+      env: { ...process.env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    proc.stderr.on('data', () => {});
+    return proc;
+  };
+  const procs = logs.map(spawnOne);
+  t.after(() => {
+    for (const proc of procs) {
+      if (proc.exitCode === null) {
+        try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+      }
+    }
+  });
+
+  await waitFor(() => {
+    const listening = logs.filter((logPath) => {
+      try { return /daemon_listening/.test(fs.readFileSync(logPath, 'utf8')); } catch { return false; }
+    }).length;
+    return listening >= 1 && procs.some((proc) => proc.exitCode !== null);
+  }, 5000, 'one daemon listening and contender exited').catch(() => {});
+  await delay(300);
+
+  const listeningLogs = logs.filter((logPath) => {
+    try { return /daemon_listening/.test(fs.readFileSync(logPath, 'utf8')); } catch { return false; }
+  });
+  const aliveProcs = procs.filter((proc) => proc.exitCode === null);
+  const exitedProcs = procs.filter((proc) => proc.exitCode !== null);
+  assert.equal(listeningLogs.length, 1, `exactly one daemon must listen; logs=${listeningLogs.join(',')}`);
+  assert.equal(aliveProcs.length, 1, 'exactly one daemon must stay alive');
+  assert.equal(exitedProcs.length, 1, 'one contender must exit');
+  assert.equal(exitedProcs[0].exitCode, 0, 'contender exits cleanly');
+  const lockText = fs.readFileSync(lockPath, 'utf8').trim();
+  assert.equal(Number(lockText), aliveProcs[0].pid);
+
+  const raw = new ProtocolClient(first.socketPath);
+  raw.send({ type: 'ping' });
+  await raw.waitFor((message) => message.type === 'pong', 5000, 'pong from surviving daemon');
+  raw.close();
+
+  const winner = aliveProcs[0];
+  winner.kill('SIGTERM');
+  await waitFor(() => winner.exitCode !== null, 3000, 'winner exits');
+  assert.equal(fs.existsSync(first.socketPath), false, 'socket removed on graceful stop');
+  assert.equal(fs.existsSync(lockPath), false, 'lock removed on graceful stop');
+});
+
+test('concurrent starts against a stale lock and socket leave one owner', async (t) => {
+  const first = await startDaemon(t);
+  t.after(() => {
+    try { fs.rmSync(first.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  const lockPath = `${first.socketPath}.lock`;
+  await waitFor(() => fs.existsSync(lockPath), 3000, 'initial lock file');
+  process.kill(first.proc.pid, 'SIGKILL');
+  await new Promise((resolve) => first.proc.once('exit', resolve));
+  assert.ok(fs.existsSync(first.socketPath), 'stale socket exists');
+  assert.ok(fs.existsSync(lockPath), 'stale lock exists');
+
+  const logs = [[], []];
+  const daemons = logs.map((entries) => new Daemon({
+    socketPath: first.socketPath,
+    log: (message) => entries.push(message),
+  }));
+  const results = await Promise.allSettled(daemons.map((daemon) => daemon.start()));
+  const fulfilled = results
+    .map((result, index) => ({ result, daemon: daemons[index] }))
+    .filter(({ result }) => result.status === 'fulfilled');
+  const rejected = results.filter((result) => result.status === 'rejected');
+  t.after(async () => {
+    for (const { daemon } of fulfilled) {
+      try { await daemon.stop(); } catch { /* ignore */ }
+    }
+  });
+
+  assert.equal(fulfilled.length, 1, 'exactly one daemon must start');
+  assert.equal(rejected.length, 1, 'one contender must be rejected');
+  assert.equal(rejected[0].reason.code, 'EALREADY');
+  const listeningLines = logs.flat().filter((line) => /daemon_listening/.test(line));
+  assert.equal(listeningLines.length, 1, 'exactly one daemon must log listening');
+  assert.equal(fs.readFileSync(lockPath, 'utf8').trim(), String(process.pid));
+
+  const raw = new ProtocolClient(first.socketPath);
+  raw.send({ type: 'ping' });
+  await raw.waitFor((message) => message.type === 'pong', 5000, 'pong from surviving daemon');
+  raw.close();
+
+  await fulfilled[0].daemon.stop();
+  assert.equal(fs.existsSync(first.socketPath), false, 'socket removed on graceful stop');
+  assert.equal(fs.existsSync(lockPath), false, 'lock removed on graceful stop');
 });

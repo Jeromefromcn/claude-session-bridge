@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { MAX_LINE_BYTES, PROTOCOL_VERSION, parseCliArgs, parseJsonLine } from '../shared/protocol.mjs';
 import { Session } from './session.mjs';
 
@@ -23,8 +23,46 @@ export class Daemon {
     this.connections = new Set();
     this.byProviderSession = new Map();
     this.server = null;
+    this.instanceLockServer = null;
+    this.lockHeld = false;
+    this.boundSocket = false;
     this.nextConnectionId = 1;
     this.shuttingDown = false;
+  }
+
+  instanceLockName() {
+    const hash = createHash('sha256').update(this.socketPath).digest('hex').slice(0, 32);
+    return `\0claude-session-bridge-${hash}`;
+  }
+
+  async acquireInstanceLock() {
+    if (process.platform !== 'linux') return;
+    const server = net.createServer();
+    await new Promise((resolve, reject) => {
+      const onError = (err) => {
+        server.off('listening', onListening);
+        reject(err.code === 'EADDRINUSE' ? alreadyRunningError() : err);
+      };
+      const onListening = () => {
+        server.off('error', onError);
+        resolve();
+      };
+      server.once('error', onError);
+      server.once('listening', onListening);
+      server.listen(this.instanceLockName());
+    });
+    server.on('error', (err) => {
+      this.log(`instance_lock_error message=${JSON.stringify(String(err.message))}`);
+    });
+    this.instanceLockServer = server;
+  }
+
+  releaseInstanceLock() {
+    const server = this.instanceLockServer;
+    this.instanceLockServer = null;
+    if (server) {
+      try { server.close(); } catch { /* ignore */ }
+    }
   }
 
   probeSocket() {
@@ -44,7 +82,11 @@ export class Daemon {
   }
 
   releaseLock() {
+    if (!this.lockHeld) return;
+    this.lockHeld = false;
     try {
+      const text = fs.readFileSync(this.lockPath, 'utf8').trim();
+      if (text !== String(process.pid)) return;
       fs.unlinkSync(this.lockPath);
     } catch (err) {
       if (err.code !== 'ENOENT') {
@@ -84,6 +126,7 @@ export class Daemon {
         } finally {
           fs.closeSync(fd);
         }
+        this.lockHeld = true;
         return;
       } catch (err) {
         if (err.code !== 'EEXIST') throw err;
@@ -95,16 +138,7 @@ export class Daemon {
         lock = this.readLockPid();
       }
       if (lock.status === 'missing') continue;
-      if (lock.status !== 'ok') {
-        if (await this.probeSocket()) throw alreadyRunningError();
-        try {
-          fs.unlinkSync(this.lockPath);
-        } catch (err) {
-          if (err.code !== 'ENOENT') throw err;
-        }
-        continue;
-      }
-      if (this.isPidAlive(lock.pid)) throw alreadyRunningError();
+      if (lock.status === 'ok' && this.isPidAlive(lock.pid)) throw alreadyRunningError();
       if (await this.probeSocket()) throw alreadyRunningError();
       try {
         fs.unlinkSync(this.lockPath);
@@ -128,9 +162,10 @@ export class Daemon {
   async start() {
     fs.mkdirSync(path.dirname(this.socketPath), { recursive: true, mode: 0o700 });
     this.lockPath = `${this.socketPath}.lock`;
-    if (await this.probeSocket()) throw alreadyRunningError();
-    await this.acquireLock();
+    await this.acquireInstanceLock();
     try {
+      if (await this.probeSocket()) throw alreadyRunningError();
+      await this.acquireLock();
       if (await this.probeSocket()) throw alreadyRunningError();
       if (fs.existsSync(this.socketPath)) {
         try {
@@ -155,6 +190,7 @@ export class Daemon {
         server.once('listening', onListening);
         server.listen(this.socketPath);
       });
+      this.boundSocket = true;
       server.on('error', (err) => {
         this.log(`daemon_server_error message=${JSON.stringify(String(err.message))}`);
       });
@@ -170,7 +206,12 @@ export class Daemon {
         this.server = null;
         await new Promise((resolve) => server.close(() => resolve()));
       }
+      if (this.boundSocket) {
+        this.boundSocket = false;
+        try { fs.unlinkSync(this.socketPath); } catch { /* ignore */ }
+      }
       this.releaseLock();
+      this.releaseInstanceLock();
       throw err;
     }
   }
@@ -404,11 +445,15 @@ export class Daemon {
     if (this.server) {
       await new Promise((resolve) => this.server.close(() => resolve()));
     }
-    try {
-      if (fs.existsSync(this.socketPath)) fs.unlinkSync(this.socketPath);
-    } catch {
-      // Best effort cleanup.
+    if (this.boundSocket) {
+      this.boundSocket = false;
+      try {
+        if (fs.existsSync(this.socketPath)) fs.unlinkSync(this.socketPath);
+      } catch {
+        // Best effort cleanup.
+      }
     }
     this.releaseLock();
+    this.releaseInstanceLock();
   }
 }
