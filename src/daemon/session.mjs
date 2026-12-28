@@ -161,6 +161,9 @@ export class Session {
   reviveWithResume() {
     if (this.alive) return false;
     if (!this.providerSessionId) return false;
+    for (const conn of this.clients.values()) {
+      if (conn.session === this) conn.session = null;
+    }
     this.clients.clear();
     this.pending.clear();
     this.initialized = false;

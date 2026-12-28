@@ -1613,3 +1613,74 @@ test('concurrent starts against a stale lock and socket leave one owner', async 
   assert.equal(fs.existsSync(first.socketPath), false, 'socket removed on graceful stop');
   assert.equal(fs.existsSync(lockPath), false, 'lock removed on graceful stop');
 });
+
+test('revive detaches lingering clients from a dead worker session', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  const parseFrameMessage = (message) => {
+    if (message.type !== 'frame') return null;
+    try { return JSON.parse(message.frame); } catch { return null; }
+  };
+
+  const raw1 = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw1.close());
+  raw1.send({
+    type: 'attach',
+    protocol: 2,
+    realBinary: fakeWorkerPath,
+    args: ['--setting-sources=local'],
+    cwd: repoRoot,
+    env: { FAKE_STATE_FILE: stateFile },
+  });
+  const attachOk1 = await raw1.waitFor((message) => message.type === 'attach_ok', 5000, 'first attach_ok');
+  raw1.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-1')) });
+  const initResponse = await raw1.waitFor((message) => {
+    const frame = parseFrameMessage(message);
+    return frame?.type === 'control_response' && frame.response?.request_id === 'init-1';
+  }, 5000, 'init response');
+  const providerId = parseFrameMessage(initResponse).response.response.session_state.session_id;
+  await waitFor(() => readState(stateFile).some((item) => item.event === 'start'), 3000, 'worker start record');
+  const firstPid = readState(stateFile).find((item) => item.event === 'start').pid;
+  process.kill(firstPid, 'SIGKILL');
+  await raw1.waitFor((message) => message.type === 'worker_exit', 5000, 'worker_exit');
+
+  const raw2 = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw2.close());
+  raw2.send({
+    type: 'attach',
+    protocol: 2,
+    realBinary: fakeWorkerPath,
+    args: ['--resume', providerId],
+    cwd: repoRoot,
+    env: { FAKE_STATE_FILE: stateFile },
+  });
+  const attachOk2 = await raw2.waitFor((message) => message.type === 'attach_ok', 5000, 'second attach_ok');
+  assert.equal(attachOk2.sessionId, attachOk1.sessionId);
+  raw2.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-2')) });
+  await raw2.waitFor((message) => {
+    const frame = parseFrameMessage(message);
+    return frame?.type === 'control_response' && frame.response?.request_id === 'init-2';
+  }, 5000, 'revived init response');
+  raw2.send({ type: 'client_frame', frame: JSON.stringify(userFrame('pid')) });
+  await raw2.waitFor((message) => {
+    const frame = parseFrameMessage(message);
+    return frame?.type === 'result' && String(frame.result).startsWith('pid=');
+  }, 5000, 'revived worker result');
+
+  raw1.send({
+    type: 'attach',
+    protocol: 2,
+    realBinary: fakeWorkerPath,
+    args: ['--resume', providerId],
+    cwd: repoRoot,
+    env: { FAKE_STATE_FILE: stateFile },
+  });
+  await waitFor(
+    () => raw1.messages.filter((message) => message.type === 'attach_ok').length >= 2,
+    5000,
+    'detached client can reattach',
+  );
+});
