@@ -2,7 +2,7 @@
 
 Keep the official Claude Code VS Code extension as the desktop UI while a local daemon owns the actual session, so the session survives disconnects and a minimal mobile web UI can view messages and answer prompts.
 
-**Status:** Phase 0 protocol capture complete via probe harness; minimal daemon + bridge wrapper + phone-first web UI prototype implemented with tests. Real-extension UI click-through remains a manual verification step (see `docs/handoff.md`).
+**Status:** Phase 0 protocol capture complete via probe harness; minimal daemon + bridge wrapper + phone-first web UI prototype implemented with tests. Spike-era notes are archived under [`spike/`](spike/); formal implementation follows [`docs/roadmap.md`](docs/roadmap.md). Real-extension UI click-through remains a manual verification step (see [`spike/handoff.md`](spike/handoff.md)).
 
 ## Goal
 
@@ -56,7 +56,8 @@ bin/        wrapper entrypoints invoked by the VS Code extension (bridge + Phase
 src/        daemon, session manager, stream-json bridge, protocol helpers, Phase 0 spike tools
 web/        minimal phone-first web UI
 test/       unit and integration tests
-docs/       research findings, captured protocol, design, handoff notes
+docs/       formal requirements, roadmap, and per-spec design/plan docs
+spike/      archived Phase 0 capture evidence, research findings, prototype handoff
 ```
 
 ## Quick start
@@ -78,11 +79,9 @@ cat ~/.local/state/claude-session-bridge/web-token
 
 - [docs/requirements.md](docs/requirements.md) — current requirements, scope, `/bgs` semantics, and open questions
 - [docs/roadmap.md](docs/roadmap.md) — phased spec breakdown for implementation sessions
-- [docs/research-findings.md](docs/research-findings.md) — verified facts about the extension, CLI, `/bg`, wrappers, and protocol
-- [docs/spike-capture-evidence.md](docs/spike-capture-evidence.md) — sanitized Phase 0 capture evidence (raw captures removed)
-- [docs/spike-capture-protocol.md](docs/spike-capture-protocol.md) — Phase 0 capture setup, frame sequences, control-request shapes, resume/reinitialize findings
-- [docs/design.md](docs/design.md) — requirements, acceptance criteria, architecture, spike plan, open questions
-- [docs/handoff.md](docs/handoff.md) — current state and next steps for the next implementation session
+- [docs/superpowers/specs/](docs/superpowers/specs/) — per-spec design documents
+- [docs/superpowers/plans/](docs/superpowers/plans/) — implementation plans
+- [spike/README.md](spike/README.md) — archived Phase 0 spike documents (design, findings, capture evidence, handoff)
 
 ## License
 

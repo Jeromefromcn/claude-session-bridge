@@ -3,9 +3,9 @@
 ## Current state
 
 - Phase 0 capture tooling and findings are complete through the probe harness:
-  - `bin/csb-logging-wrapper.sh`, `src/spike/logging-proxy.mjs`, `src/spike/drive-cli.mjs`.
-  - Captured protocol notes in `docs/spike-capture-protocol.md` and updated `docs/research-findings.md`.
-  - Phase 0 raw captures were sanitized into `docs/spike-capture-evidence.md` and removed from `~/.local/state/claude-session-bridge/` on 2026-12-28. Capture tooling still writes redacted/truncated NDJSON outside the repo under `~/.local/state/claude-session-bridge/captures/` (mode 0600) if rerun.
+  - `spike/bin/csb-logging-wrapper.sh`, `spike/src/logging-proxy.mjs`, `spike/src/drive-cli.mjs`.
+  - Captured protocol notes in `spike-capture-protocol.md` and updated `research-findings.md`.
+  - Phase 0 raw captures were sanitized into `spike-capture-evidence.md` and removed from `~/.local/state/claude-session-bridge/` on 2026-12-28. Capture tooling still writes redacted/truncated NDJSON outside the repo under `~/.local/state/claude-session-bridge/captures/` (mode 0600) if rerun.
 - Minimal daemon + bridge wrapper prototype is implemented:
   - `src/daemon/` (`main.mjs`, `daemon.mjs`, `session.mjs`, `history.mjs`, `web.mjs`) owns canonical CLI workers, pending control requests, event logs, and a localhost web server.
   - `src/wrapper/bridge.mjs` + `bin/csb-wrapper.sh` preserve the direnv wrapper behavior, connect to the daemon over a Unix socket, buffer extension stdin until attach, forward stream-json frames, and detach without killing the worker.
@@ -18,9 +18,10 @@
 ## Commands
 
 ```bash
-# Run tests
+# Run tests (bridge/prototype + spike capture tests)
 cd /home/ubuntu/jerome/claude-session-bridge
-node --test test/*.test.mjs
+npm test
+# or: node --test test/*.test.mjs spike/test/*.test.mjs
 
 # Run daemon manually (example; auto-spawned by wrapper if absent)
 node src/daemon/main.mjs \
@@ -32,7 +33,7 @@ node src/daemon/main.mjs \
 cat ~/.local/state/claude-session-bridge/web-token
 
 # Probe the real CLI through a wrapper
-node src/spike/drive-cli.mjs --scenario basic
+node spike/src/drive-cli.mjs --scenario basic
 ```
 
 To use the extension with the bridge, point `claudeCode.claudeProcessWrapper` at `/home/ubuntu/jerome/claude-session-bridge/bin/csb-wrapper.sh` so the extension invokes `csb-wrapper.sh <bundled-claude-binary> <extension args...>`. Preserve the existing direnv wrapper behavior; `bin/csb-wrapper.sh` sources `~/.claude/direnv-load.sh` and resolves the same fallback `claude` on `PATH`.
@@ -59,7 +60,7 @@ The headless server cannot click the extension webview to open/type in a fresh c
 
 ## Suggested next steps
 
-1. Complete the manual real-extension click-through above; capture any extension-specific hook/control frames observed (e.g., `hook_callback`, `request_user_dialog`) and update `docs/spike-capture-protocol.md`.
+1. Complete the manual real-extension click-through above; capture any extension-specific hook/control frames observed (e.g., `hook_callback`, `request_user_dialog`) and update `spike-capture-protocol.md`.
 2. Phase 3 hardening:
    - daemon restart recovery from persisted metadata/transcripts;
    - user service setup (systemd user unit) documented, not committed with secrets;

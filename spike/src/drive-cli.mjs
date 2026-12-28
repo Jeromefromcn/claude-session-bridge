@@ -20,7 +20,7 @@ function parseArgs(argv) {
     cwd: repoRoot,
     captureDir: process.env.CSB_CAPTURE_DIR ||
       path.join(os.homedir(), '.local', 'state', 'claude-session-bridge', 'captures'),
-    wrapper: path.join(repoRoot, 'bin', 'csb-logging-wrapper.sh'),
+    wrapper: path.join(repoRoot, 'spike', 'bin', 'csb-logging-wrapper.sh'),
     realClaude: process.env.CSB_REAL_CLAUDE || (fs.existsSync(bundledClaude) ? bundledClaude : 'claude'),
     permissionMode: 'default',
     settingSources: 'user,project,local',

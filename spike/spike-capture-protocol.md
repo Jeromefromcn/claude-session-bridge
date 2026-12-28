@@ -4,10 +4,10 @@ Captured on 2026-12-26 against Claude Code CLI `2.1.358` and official VS Code ex
 
 ## Capture tooling
 
-- `bin/csb-logging-wrapper.sh` — pass-through wrapper with the same direnv behavior as the existing wrapper (sources `~/.claude/direnv-load.sh`). It resolves the real binary (`$1` if executable, else `claude` on `PATH`) and runs `src/spike/logging-proxy.mjs`.
-- `src/spike/logging-proxy.mjs` — spawns the real CLI, forwards stdin/stdout/stderr byte-for-byte, and writes redacted, truncated NDJSON frame records (`in` = client to CLI, `out` = CLI to client) plus argv and selected env keys to `~/.local/state/claude-session-bridge/captures/` (mode 0600, outside the repo).
-- `src/spike/drive-cli.mjs` — probe harness that launches the wrapper with extension-shaped argv and drives real stream-json turns (initialize, user frames, permission/AskUserQuestion responses, resume, reinitialize, disconnect).
-- `test/logging-proxy.test.mjs` — verifies byte-exact passthrough, frame logging, redaction/truncation, exit-code propagation, and wrapper resolution.
+- `spike/bin/csb-logging-wrapper.sh` — pass-through wrapper with the same direnv behavior as the existing wrapper (sources `~/.claude/direnv-load.sh`). It resolves the real binary (`$1` if executable, else `claude` on `PATH`) and runs `spike/src/logging-proxy.mjs`.
+- `spike/src/logging-proxy.mjs` — spawns the real CLI, forwards stdin/stdout/stderr byte-for-byte, and writes redacted, truncated NDJSON frame records (`in` = client to CLI, `out` = CLI to client) plus argv and selected env keys to `~/.local/state/claude-session-bridge/captures/` (mode 0600, outside the repo).
+- `spike/src/drive-cli.mjs` — probe harness that launches the wrapper with extension-shaped argv and drives real stream-json turns (initialize, user frames, permission/AskUserQuestion responses, resume, reinitialize, disconnect).
+- `spike/test/logging-proxy.test.mjs` — verifies byte-exact passthrough, frame logging, redaction/truncation, exit-code propagation, and wrapper resolution.
 
 Capture logs can contain conversation text; they are stored outside the repo and must not be committed. Auth tokens and token-like values are redacted. The raw captures from this run were summarized into [spike-capture-evidence.md](spike-capture-evidence.md) and deleted on 2026-12-28; the notes below retain the findings.
 
@@ -95,4 +95,4 @@ CLI → client (`out`):
 
 ## Not captured automatically
 
-The headless server session cannot click the VS Code webview to open a fresh chat and type prompts. The capture above was produced by the probe harness using the observed extension argv and SDK frame shapes. A real-extension UI click-through remains a manual verification step; see `docs/handoff.md` for the temporary settings backup/restore procedure. All temporary settings changes must restore the original symlink and must never be committed to dotfiles.
+The headless server session cannot click the VS Code webview to open a fresh chat and type prompts. The capture above was produced by the probe harness using the observed extension argv and SDK frame shapes. A real-extension UI click-through remains a manual verification step; see `handoff.md` for the temporary settings backup/restore procedure. All temporary settings changes must restore the original symlink and must never be committed to dotfiles.

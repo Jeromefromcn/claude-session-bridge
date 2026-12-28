@@ -15,8 +15,8 @@ document and [spike-capture-protocol.md](spike-capture-protocol.md) /
 - Model path: local custom Anthropic-compatible router via
   `ANTHROPIC_BASE_URL=http://127.0.0.1:3456` and `ANTHROPIC_AUTH_TOKEN`
   (token value redacted; no Anthropic login/services)
-- Capture tooling: `bin/csb-logging-wrapper.sh`, `src/spike/logging-proxy.mjs`,
-  `src/spike/drive-cli.mjs`
+- Capture tooling: `spike/bin/csb-logging-wrapper.sh`, `spike/src/logging-proxy.mjs`,
+  `spike/src/drive-cli.mjs`
 - Raw records were redacted/truncated NDJSON with fields such as `dir` (`in`/`out`),
   `frame`, `summary`, `ts`, plus launch metadata `argv`, `cwd`, selected `env`,
   `real_binary`, `pid`/`ppid`, `node_version`.

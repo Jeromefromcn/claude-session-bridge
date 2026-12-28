@@ -26,7 +26,7 @@ if [ -z "${__csb_real:-}" ]; then
 fi
 
 __csb_script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-__csb_proxy="${CSB_LOGGING_PROXY:-$__csb_script_dir/../src/spike/logging-proxy.mjs}"
+__csb_proxy="${CSB_LOGGING_PROXY:-$__csb_script_dir/../src/logging-proxy.mjs}"
 
 __csb_node="${CSB_NODE:-}"
 if [ -z "$__csb_node" ]; then

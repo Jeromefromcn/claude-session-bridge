@@ -7,9 +7,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(__dirname, '..');
-const proxyPath = path.join(repoRoot, 'src', 'spike', 'logging-proxy.mjs');
-const wrapperPath = path.join(repoRoot, 'bin', 'csb-logging-wrapper.sh');
+const repoRoot = path.resolve(__dirname, '..', '..');
+const proxyPath = path.join(repoRoot, 'spike', 'src', 'logging-proxy.mjs');
+const wrapperPath = path.join(repoRoot, 'spike', 'bin', 'csb-logging-wrapper.sh');
 const fakeClaudePath = path.join(__dirname, 'fixtures', 'fake-claude.mjs');
 const fakeSkToken = ['sk', 'ant', 'abcdefghijklmnop'].join('-');
 

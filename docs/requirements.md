@@ -371,15 +371,19 @@ final review.
 
 The following are **experimental evidence**, not the formal implementation:
 
-- `bin/csb-logging-wrapper.sh`, `src/spike/logging-proxy.mjs`,
-  `src/spike/drive-cli.mjs` — protocol capture tooling.
+- `spike/bin/csb-logging-wrapper.sh`, `spike/src/logging-proxy.mjs`,
+  `spike/src/drive-cli.mjs`, `spike/test/logging-proxy.test.mjs` — protocol capture
+  tooling and its tests.
 - `bin/csb-wrapper.sh`, `src/daemon/`, `src/wrapper/`, `src/shared/`, `web/index.html`
   — feasibility prototype tested with fake and real local CLI harnesses.
-- `docs/spike-capture-protocol.md`, `docs/research-findings.md` — captured findings.
+- `spike/spike-capture-protocol.md`, `spike/research-findings.md` — captured findings.
+- `spike/design.md`, `spike/spike-capture-evidence.md`, `spike/handoff.md` — archived
+  Phase 0 spike design, sanitized evidence, and prototype handoff.
 
-Decisions still needed: whether to retain these in place marked experimental, move them
-under a `spike/` area, or isolate them on a separate branch/tag before formal
-implementation.
+Spike documents and capture tooling have been moved under `spike/` and marked
+experimental so they stay separate from the formal documents in `docs/` (requirements,
+roadmap, `docs/superpowers/specs/` and `docs/superpowers/plans/`). Prototype bridge
+code remains in its existing paths as existing assets for Spec 1–4.
 
 ## 10. Open questions for review
 

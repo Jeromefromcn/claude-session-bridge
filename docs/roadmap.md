@@ -2,9 +2,9 @@
 
 Status: **draft (2026-12-28)**
 Source of truth: [requirements.md](requirements.md)
-Protocol evidence: [spike-capture-evidence.md](spike-capture-evidence.md),
-[spike-capture-protocol.md](spike-capture-protocol.md),
-[research-findings.md](research-findings.md)
+Protocol evidence: [spike-capture-evidence.md](../spike/spike-capture-evidence.md),
+[spike-capture-protocol.md](../spike/spike-capture-protocol.md),
+[research-findings.md](../spike/research-findings.md)
 
 This roadmap splits the requirements into independently deliverable specs so separate
 implementation sessions can pick up one phase at a time.
@@ -23,12 +23,20 @@ implementation sessions can pick up one phase at a time.
   `CLAUDE_CONFIG_DIR`).
 - Every phase needs automated tests (`node --test test/*.test.mjs`) plus manual
   real-extension verification where the phase changes extension-facing behavior. Use
-  the backup/restore procedure in [handoff.md](handoff.md); never leave temporary
+  the backup/restore procedure in [handoff.md](../spike/handoff.md); never leave temporary
   machine settings behind or modify dotfiles.
 - Do not commit to `main` unless instructed; one logical change per commit.
 - Update the checkboxes and status when a phase is complete; record protocol or policy
   decisions in the phase's spec or ADR and in `docs/requirements.md` open questions
   where applicable.
+
+## Phase progress
+
+- [ ] Spec 1 — Core session bridge
+- [ ] Spec 2 — Shared prompt/control-request handling
+- [ ] Spec 3 — `/bgs` visibility command
+- [ ] Spec 4 — Minimal mobile web UI/API
+- [ ] Spec 5 — Hardening, deployment and compatibility
 
 ## Phase order and dependencies
 
@@ -59,26 +67,26 @@ context and pending state intact.
 - `bin/csb-wrapper.sh`, `src/wrapper/bridge.mjs`
 - `src/daemon/main.mjs`, `src/daemon/daemon.mjs`, `src/daemon/session.mjs`
 - `src/shared/protocol.mjs`
-- `test/daemon-bridge.test.mjs` (6 tests), `test/logging-proxy.test.mjs`
-- `src/spike/drive-cli.mjs` for probing the real CLI
+- `test/daemon-bridge.test.mjs` (6 tests), `spike/test/logging-proxy.test.mjs`
+- `spike/src/drive-cli.mjs` for probing the real CLI
 
 **Must deliver:**
-- Wrapper preserves existing direnv behavior (`~/.claude/direnv-load.sh`) and
+- [ ] Wrapper preserves existing direnv behavior (`~/.claude/direnv-load.sh`) and
   binary/argv fallback semantics; works as `wrapper <real-claude-binary> <args...>`.
-- Daemon session registry and one canonical CLI worker per session; session metadata
+- [ ] Daemon session registry and one canonical CLI worker per session; session metadata
   (ids, cwd, pid/alive status, pending requests, visibility flag placeholder) exposed
   to clients; multiple concurrent sessions/workspaces.
-- New session through extension-shaped stream-json: initialize handshake, `system/init`
+- [ ] New session through extension-shaped stream-json: initialize handshake, `system/init`
   provider session id capture, user turns, streaming assistant/tool/hook frames.
-- Disconnect survival: extension wrapper/host disconnect or laptop sleep does not stop
+- [ ] Disconnect survival: extension wrapper/host disconnect or laptop sleep does not stop
   the worker or in-flight turn; worker exits and resume policy documented/implemented.
-- Reattach: `--resume <provider-session-id>` attaches to the live daemon session with
+- [ ] Reattach: `--resume <provider-session-id>` attaches to the live daemon session with
   no second worker and no `session_held_by_background`; forwards reinitialize and
   replays unresolved pending state (defined with Spec 2).
-- Protocol robustness: unknown/extra frames pass through without crashing; stream
+- [ ] Protocol robustness: unknown/extra frames pass through without crashing; stream
   framing/NDJSON errors do not corrupt streams.
-- Real-extension click-through verification of new chat, disconnect/reconnect, and
-  resume (manual steps documented in `handoff.md`).
+- [ ] Real-extension click-through verification of new chat, disconnect/reconnect, and
+  resume (manual steps documented in `spike/handoff.md`).
 
 **Acceptance references:** AC-1, AC-2, AC-3, AC-8 (daemon behavior); real extension UI
 verification.
@@ -108,22 +116,22 @@ response resolves the request for everyone.
   `test/web-api.test.mjs`
 
 **Must deliver:**
-- Store pending control requests per session (`can_use_tool`, `AskUserQuestion`,
+- [ ] Store pending control requests per session (`can_use_tool`, `AskUserQuestion`,
   generic/unknown request handling); include raw request frame, type/subtype, request
   id, tool metadata needed by UIs.
-- Broadcast pending requests to all attached clients and replay unresolved requests to
+- [ ] Broadcast pending requests to all attached clients and replay unresolved requests to
   newly attached/reconnected clients and to a session becoming `/bgs`-visible.
-- Validate responses: first valid response wins; duplicate/late/invalid responses are
+- [ ] Validate responses: first valid response wins; duplicate/late/invalid responses are
   ignored or rejected using the captured response shapes; resolved state broadcast so
   other clients clear the prompt.
-- Permission semantics preserve `updatedInput` / `toolUseID`; `AskUserQuestion` returns
+- [ ] Permission semantics preserve `updatedInput` / `toolUseID`; `AskUserQuestion` returns
   structured `updatedInput.answers` keyed by question text.
-- Handle `control_cancel_request`; pass through hook callbacks and other host control
+- [ ] Handle `control_cancel_request`; pass through hook callbacks and other host control
   requests needed by the extension without breaking them.
-- Pending requests remain available while the worker is alive across extension
+- [ ] Pending requests remain available while the worker is alive across extension
   disconnect; state loss on worker exit/daemon restart is defined and documented (no
   idle-timeout requirement).
-- Clear API/serialization shape for pending prompts consumed by Spec 4.
+- [ ] Clear API/serialization shape for pending prompts consumed by Spec 4.
 
 **Acceptance references:** AC-4 (prompt behavior; extension visibility of prompts from
 Spec 1/3).
@@ -149,25 +157,25 @@ ownership, extension behavior, transcripts, or original `/bg`.
 session metadata from Spec 1/2.
 
 **Must deliver:**
-- Inject `bgs` into the extension-facing `initialize` command list response without
+- [ ] Inject `bgs` into the extension-facing `initialize` command list response without
   duplicating or shadowing built-in commands and tolerating command-list shape
   changes; leave original `/bg` untouched.
-- Intercept `/bgs`, `/bgs on`, `/bgs off` user frames in the wrapper/daemon before they
+- [ ] Intercept `/bgs`, `/bgs on`, `/bgs off` user frames in the wrapper/daemon before they
   reach the worker/model; return clear status feedback visible in the VS Code chat
   (verify real extension rendering; choose synthetic frame vs client-visible notice).
-- Per-session `bgsVisible` state, default hidden; toggle/idempotent `on`/`off`;
+- [ ] Per-session `bgsVisible` state, default hidden; toggle/idempotent `on`/`off`;
   repeated enter/exit works.
-- Enter (`on`): session appears in web UI/API and becomes readable, answerable, and
+- [ ] Enter (`on`): session appears in web UI/API and becomes readable, answerable, and
   messagable per Spec 4 (pending unresolved prompts become visible, using Spec 2
   replay).
-- Exit (`off`): hide-only — worker stays alive, in-flight turn continues, pending
+- [ ] Exit (`off`): hide-only — worker stays alive, in-flight turn continues, pending
   prompts remain answerable in extension, transcript/extension conversation untouched.
-- Server-side enforcement: hidden sessions do not appear in web UI/API list/detail and
+- [ ] Server-side enforcement: hidden sessions do not appear in web UI/API list/detail and
   cannot be read/messaged/prompt-answered through the API; define response behavior for
   direct access to hidden IDs.
-- Decide and document `bgsVisible` behavior across worker revival/daemon restart
+- [ ] Decide and document `bgsVisible` behavior across worker revival/daemon restart
   (suggested default: hidden unless explicitly requirement says otherwise).
-- Tests covering command interception, toggle state, API filtering, hide-only
+- [ ] Tests covering command interception, toggle state, API filtering, hide-only
   non-interference, and re-enable pending replay.
 
 **Acceptance references:** AC-9; relevant parts of AC-4/AC-5.
@@ -195,20 +203,20 @@ exchange follow-up messages.
   flows)
 
 **Must deliver:**
-- Local token auth for all API/UI endpoints; default bind loopback or Tailscale-only;
+- [ ] Local token auth for all API/UI endpoints; default bind loopback or Tailscale-only;
   documented token location/rotation handling (no secret logs/repo).
-- Session list filtered to `/bgs`-visible sessions; session selection.
-- Transcript/history view consistent with local Claude transcript/daemon events;
+- [ ] Session list filtered to `/bgs`-visible sessions; session selection.
+- [ ] Transcript/history view consistent with local Claude transcript/daemon events;
   history scope/pagination/limits decided and bounded.
-- Pending prompt cards for permission and `AskUserQuestion` using Spec 2 shape;
+- [ ] Pending prompt cards for permission and `AskUserQuestion` using Spec 2 shape;
   answering sends valid control response; resolved/duplicate handling reflected;
   pending prompts appear only for visible sessions.
-- Message composer: sends follow-up messages as normal user turns into live session;
+- [ ] Message composer: sends follow-up messages as normal user turns into live session;
   messages/results visible in extension and history.
-- Phone-first responsive minimal UI; explicit exclusion of model/provider selection,
+- [ ] Phone-first responsive minimal UI; explicit exclusion of model/provider selection,
   config, file browsing/editing, terminal, analytics, notifications, admin/session
   lifecycle controls; error/loading/empty states.
-- Tests for auth, filtering, history, prompts, messaging, redaction; optionally real
+- [ ] Tests for auth, filtering, history, prompts, messaging, redaction; optionally real
   CLI E2E coverage as in handoff.
 
 **Acceptance references:** AC-5, AC-7, AC-10; AC-4/AC-9 at UI level.
@@ -230,19 +238,19 @@ verification.
 manual verification steps.
 
 **Must deliver:**
-- User-service deployment (e.g. systemd user unit) documented, with no secrets committed
+- [ ] User-service deployment (e.g. systemd user unit) documented, with no secrets committed
   and settings-edit backup/restore rules; daemon start/stop/log/token procedures.
-- State-dir permissions, log retention/rotation, capture/log redaction tests; no
+- [ ] State-dir permissions, log retention/rotation, capture/log redaction tests; no
   secrets in repo/logs/captures.
-- Daemon restart/reboot recovery policy: session metadata/transcript resume behavior,
+- [ ] Daemon restart/reboot recovery policy: session metadata/transcript resume behavior,
   documented loss of in-memory pending requests and `/bgs` visibility policy; safe
   failure and diagnostics.
-- Extension/CLI version support range and upgrade/compatibility process; when to
+- [ ] Extension/CLI version support range and upgrade/compatibility process; when to
   re-capture protocol (baseline CLI/extension `2.1.358`, protocol evidence in
-  `docs/spike-capture-evidence.md`).
-- End-to-end acceptance checklist execution, including manual real-extension
+  `spike/spike-capture-evidence.md`).
+- [ ] End-to-end acceptance checklist execution, including manual real-extension
   click-through and local custom-router/no-Anthropic-services check.
-- Decide spike artifact retention/location (keep marked experimental, move, or tag)
+- [ ] Decide spike artifact retention/location (keep marked experimental, move, or tag)
   and clean any temporary deployment/state remnants from testing.
 
 **Acceptance references:** AC-6, AC-8; full acceptance criteria in

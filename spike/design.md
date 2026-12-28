@@ -90,7 +90,7 @@ Before writing the bridge, capture what the official extension actually sends/re
    - permission prompt (allow/deny) and `AskUserQuestion` answer;
    - close VS Code / reload extension window mid-turn, reopen and resume the conversation;
    - second chat/session behavior.
-4. Record findings in `docs/research-findings.md` (or a new `docs/spike-capture-*.md`).
+4. Record findings in `research-findings.md` (or a new `spike-capture-*.md`).
 
 This capture determines exact handshake, resume arguments, control-request IDs, transcript/history expectations, and how to emulate reattach safely. Do not guess the protocol when the capture answers it.
 
