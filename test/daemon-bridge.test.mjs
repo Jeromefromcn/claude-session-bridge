@@ -1236,3 +1236,49 @@ test('oversized lines close client connection and terminate worker safely', asyn
     }
   }, 3000, 'worker process gone');
 });
+
+test('wrapper sources direnv load and falls back to claude on PATH when first arg is a flag', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  const binDir = path.join(daemon.dir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const claudePath = path.join(binDir, 'claude');
+  fs.writeFileSync(
+    claudePath,
+    `#!/usr/bin/env bash\nexec "${process.execPath}" "${fakeWorkerPath}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  const direnvLoad = path.join(daemon.dir, 'direnv-load.sh');
+  fs.writeFileSync(
+    direnvLoad,
+    `export CSB_TEST_MARKER=direnv-loaded\nexport PATH="${binDir}:$PATH"\n`,
+  );
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    realBinary: '--some-flag',
+    args: ['--setting-sources=local'],
+    env: { CSB_DIRENV_LOAD: direnvLoad },
+  });
+  t.after(() => c.kill());
+  await initializeClient(c, 'init-1');
+  c.send(userFrame('pid'));
+  const result = await c.waitFor(
+    (frame) => frame.type === 'result' && String(frame.result).startsWith('pid='),
+    5000,
+    'pid result',
+  );
+  assert.match(result.result, /^pid=\d+/);
+  c.endInput();
+  const exit = await c.waitExit();
+  assert.equal(exit.code, 0);
+
+  const start = readState(stateFile).find((item) => item.event === 'start');
+  assert.ok(start.args.includes('--some-flag'));
+  assert.ok(start.args.includes('--setting-sources=local'));
+  assert.equal(start.envMarker, 'direnv-loaded');
+});
