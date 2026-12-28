@@ -1839,3 +1839,67 @@ test('daemon stop force-kills a SIGTERM-ignoring worker and flushes logs', async
   assert.match(log, /daemon_stopping/);
   assert.match(log, /worker_exit/);
 });
+
+test('two clients attaching to a session with a pending request both get replay after init', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  const parseFrameMessage = (message) => {
+    if (message.type !== 'frame') return null;
+    try { return JSON.parse(message.frame); } catch { return null; }
+  };
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response.response.session_state.session_id;
+  c1.send(userFrame('perm please'));
+  const controlRequest = await c1.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'can_use_tool' && frame.request?.tool_name === 'Write',
+    5000,
+    'permission control request',
+  );
+  const requestId = controlRequest.request_id;
+
+  const attachRaw = async (label) => {
+    const raw = new ProtocolClient(daemon.socketPath);
+    t.after(() => raw.close());
+    raw.send({
+      type: 'attach',
+      protocol: 2,
+      realBinary: fakeWorkerPath,
+      args: ['--resume', providerId],
+      cwd: repoRoot,
+      env: { FAKE_STATE_FILE: stateFile },
+    });
+    await raw.waitFor((message) => message.type === 'attach_ok', 5000, `${label} attach_ok`);
+    raw.send({ type: 'client_frame', frame: JSON.stringify(initFrame(`init-raw-${label}`)) });
+    await raw.waitFor((message) => {
+      const frame = parseFrameMessage(message);
+      return frame?.type === 'control_response' && frame.response?.request_id === `init-raw-${label}`;
+    }, 5000, `${label} init response`);
+    await raw.waitFor((message) => {
+      const frame = parseFrameMessage(message);
+      return frame?.type === 'control_request' && frame.request_id === requestId;
+    }, 5000, `${label} replayed pending request`);
+    const initIndex = raw.messages.findIndex((message) => {
+      const frame = parseFrameMessage(message);
+      return frame?.type === 'control_response' && frame.response?.request_id === `init-raw-${label}`;
+    });
+    const pendingIndexes = raw.messages
+      .map((message, index) => ({ frame: parseFrameMessage(message), index }))
+      .filter(({ frame }) => frame?.type === 'control_request' && frame.request_id === requestId)
+      .map(({ index }) => index);
+    assert.equal(pendingIndexes.length, 1, `${label} must receive pending request exactly once`);
+    assert.ok(initIndex < pendingIndexes[0], `${label} init response must precede replay`);
+    return raw;
+  };
+
+  await attachRaw('a');
+  await attachRaw('b');
+
+  c1.endInput();
+  await c1.waitExit();
+});
