@@ -43,7 +43,9 @@ export function createPendingRecord({ raw, frame, now = Date.now() }) {
     toolUseId: stringOrNull(request.tool_use_id),
     description: stringOrNull(request.description),
     input: isPlainObject(request.input) ? request.input : null,
-    questions: Array.isArray(request.input?.questions) ? request.input.questions : null,
+    questions: classification.kind === 'question' && Array.isArray(request.input?.questions)
+      ? request.input.questions
+      : null,
     dialogKind: stringOrNull(request.dialog_kind),
     payload: request.payload ?? null,
     createdAt: now,

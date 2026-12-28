@@ -249,3 +249,37 @@ test('buildQuestionAnswers builds a valid allow frame with original input and an
   });
   assert.equal(result.frame.response.response.toolUseID, 'call-q');
 });
+
+test('questions are exposed only for question-kind pending requests', () => {
+  const permission = createPendingRecord({
+    raw: '{}',
+    frame: {
+      type: 'control_request', request_id: 'p-x',
+      request: { subtype: 'can_use_tool', tool_name: 'Write', input: { file_path: '/tmp/a', questions: [{ question: 'Q?' }] } },
+    },
+    now: 0,
+  });
+  assert.equal(permission.kind, 'permission');
+  assert.equal(permission.questions, null);
+  assert.equal(serializePendingPrompt(permission).questions, null);
+
+  const host = createPendingRecord({
+    raw: '{}',
+    frame: {
+      type: 'control_request', request_id: 'h-x',
+      request: { subtype: 'hook_callback', input: { questions: [{ question: 'Q?' }] } },
+    },
+    now: 0,
+  });
+  assert.equal(host.questions, null);
+
+  const question = createPendingRecord({
+    raw: '{}',
+    frame: {
+      type: 'control_request', request_id: 'q-x',
+      request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Q?' }] } },
+    },
+    now: 0,
+  });
+  assert.deepEqual(question.questions, [{ question: 'Q?' }]);
+});
