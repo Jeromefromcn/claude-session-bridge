@@ -2460,3 +2460,28 @@ test('list_pending returns canonical views on attached and unattached connection
   const afterList = await raw.waitFor((message) => message.type === 'pending_list' && message.request_id === 'lp-3', 5000, 'pending_list after');
   assert.deepEqual(afterList.pending, []);
 });
+
+test('malformed control_response envelopes are rejected and never written to the worker', () => {
+  const { session, conn, writtenToWorker, logLines } = makeCaptureSession();
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'p1',
+    request: { subtype: 'can_use_tool', tool_name: 'Write', tool_use_id: 'call-1', input: { file_path: '/tmp/a' } },
+  }));
+
+  const missingResponse = session.handleClientFrame(conn, JSON.stringify({ type: 'control_response' }));
+  assert.equal(missingResponse.status, 'invalid');
+  assert.equal(missingResponse.reason, 'invalid control_response envelope');
+  assert.equal(writtenToWorker.length, 0);
+
+  const nonStringId = session.handleClientFrame(conn, JSON.stringify({
+    type: 'control_response',
+    response: { subtype: 'success', request_id: 123, response: { behavior: 'allow' } },
+  }));
+  assert.equal(nonStringId.status, 'invalid');
+  assert.equal(nonStringId.reason, 'invalid control_response envelope');
+  assert.equal(writtenToWorker.length, 0);
+
+  assert.ok(logLines.some((line) => /control_response_invalid/.test(line) && line.includes('reason=invalid control_response envelope')));
+  assert.ok(session.pendingViews().some((view) => view.request_id === 'p1'));
+});

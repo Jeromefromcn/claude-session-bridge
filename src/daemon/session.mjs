@@ -412,7 +412,7 @@ export class Session {
     }
     this.recordEvent('in', raw, frame);
 
-    if (frame.type === 'control_response' && typeof frame.response?.request_id === 'string') {
+    if (frame.type === 'control_response') {
       return this.handleClientControlResponse(conn, raw, frame);
     }
 
@@ -445,7 +445,11 @@ export class Session {
   }
 
   handleClientControlResponse(conn, raw, frame) {
-    const requestId = frame.response.request_id;
+    const requestId = frame.response?.request_id;
+    if (typeof requestId !== 'string') {
+      this.daemon.log(`control_response_invalid session=${this.id} request=invalid client=${conn.id} reason=invalid control_response envelope`);
+      return { status: 'invalid', reason: 'invalid control_response envelope' };
+    }
     const pending = this.pending.get(requestId);
     if (!pending) {
       this.daemon.log(`control_response_unknown session=${this.id} request=${requestId} client=${conn.id}`);
