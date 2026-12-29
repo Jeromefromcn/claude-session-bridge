@@ -799,7 +799,7 @@ test('worker exit clears pending and initialized state and records workerExit', 
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile },
+    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'raw attach_ok');
 
@@ -881,7 +881,7 @@ test('dead session without provider id refuses revive', async (t) => {
     realBinary: fakeWorkerPath,
     args: ['--setting-sources=local'],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile },
+    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   const attachOk = await raw1.waitFor((message) => message.type === 'attach_ok', 5000, 'attach_ok');
   const daemonSessionId = attachOk.sessionId;
@@ -914,7 +914,7 @@ test('dead session without provider id refuses revive', async (t) => {
     realBinary: fakeWorkerPath,
     args: ['--resume', daemonSessionId],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile },
+    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   const errorMessage = await raw2.waitFor((message) => message.type === 'error', 5000, 'revive refused error');
   assert.match(errorMessage.message, /resume/i);
@@ -1044,7 +1044,7 @@ test('pending control request is replayed after reattach initialize response', a
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile },
+    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   await c2.waitFor((message) => message.type === 'attach_ok', 5000, 'attach_ok');
   await delay(150);
@@ -1169,7 +1169,7 @@ test('malformed and unknown frames pass through without corrupting streams', asy
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile },
+    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   await raw2.waitFor((message) => message.type === 'attach_ok', 5000, 'attach_ok');
   raw2.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-raw-9')) });
@@ -1302,7 +1302,7 @@ test('oversized lines close client connection and terminate worker safely', asyn
     realBinary: fakeWorkerPath,
     args: ['--setting-sources=local'],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile },
+    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   const attachOk = await raw3.waitFor((message) => message.type === 'attach_ok', 5000, 'attach_ok');
   raw3.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-1')) });
@@ -1744,7 +1744,7 @@ test('revive detaches lingering clients from a dead worker session', async (t) =
     realBinary: fakeWorkerPath,
     args: ['--setting-sources=local'],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile },
+    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   const attachOk1 = await raw1.waitFor((message) => message.type === 'attach_ok', 5000, 'first attach_ok');
   raw1.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-1')) });
@@ -1766,7 +1766,7 @@ test('revive detaches lingering clients from a dead worker session', async (t) =
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile },
+    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   const attachOk2 = await raw2.waitFor((message) => message.type === 'attach_ok', 5000, 'second attach_ok');
   assert.equal(attachOk2.sessionId, attachOk1.sessionId);
@@ -1787,7 +1787,7 @@ test('revive detaches lingering clients from a dead worker session', async (t) =
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile },
+    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   await waitFor(
     () => raw1.messages.filter((message) => message.type === 'attach_ok').length >= 2,
@@ -2106,7 +2106,7 @@ test('two clients attaching to a session with a pending request both get replay 
       realBinary: fakeWorkerPath,
       args: ['--resume', providerId],
       cwd: repoRoot,
-      env: { FAKE_STATE_FILE: stateFile },
+      env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
     });
     await raw.waitFor((message) => message.type === 'attach_ok', 5000, `${label} attach_ok`);
     raw.send({ type: 'client_frame', frame: JSON.stringify(initFrame(`init-raw-${label}`)) });
@@ -2229,7 +2229,7 @@ test('AskUserQuestion accepts only structured answers and first valid response w
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile },
+    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'raw attach_ok');
   raw.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-raw')) });
@@ -2405,7 +2405,7 @@ test('control_cancel_request clears pending, emits canceled, and ignores late re
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile },
+    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'raw attach_ok');
   raw.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-raw')) });
@@ -2549,7 +2549,7 @@ test('list_pending returns canonical views on attached and unattached connection
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile },
+    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'raw attach_ok');
   raw.send({ type: 'list_pending', request_id: 'lp-attached', sessionId });
