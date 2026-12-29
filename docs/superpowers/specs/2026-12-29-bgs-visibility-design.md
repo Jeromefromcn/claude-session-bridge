@@ -620,3 +620,25 @@ never leave temporary machine settings):
 - Changing visibility through web UI/API (C7; not in requirements MVP).
 - Extending `/bgs` with other subcommands or per-client visibility controls.
 - Any integration with the built-in Claude Code `/bg`/background-agent system.
+
+
+## 12. Post-approval verification addendum (2026-12-29)
+
+Real-extension manual verification (recorded in
+[spec3-bgs-visibility.md](../../verification/spec3-bgs-visibility.md)) confirmed the
+designed behavior and surfaced four integration details fixed without changing Spec 3
+scope:
+
+- Extension-injected IDE context blocks (`<ide_opened_file>`, `<ide_selection>`,
+  `<ide_diagnostics>`) are ignored before command parsing so a first chat message that
+  carries a context chip plus `/bgs …` is still intercepted.
+- The extension can emit a queued slash-command form with a trailing slash
+  (`/bgs/ on`) after a busy/pending-prompt turn; the command grammar tolerates an
+  optional `/` immediately after `bgs` and still rejects `/bgsomething` and
+  `/bgs/foo`.
+- `web/index.html` starts its polling interval at page startup regardless of whether
+  the token came from localStorage or the login form.
+- A detail 404 for a session hidden by `/bgs off` clears the stale detail and returns
+  to the session list instead of repeatedly flashing an error banner.
+
+Broader web styling/prompt-card polish remains deferred to Spec 4 as stated in §11.

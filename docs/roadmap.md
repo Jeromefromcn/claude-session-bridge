@@ -45,7 +45,7 @@ implementation sessions can pick up one phase at a time.
 
 - [x] Spec 1 — Core session bridge
 - [x] Spec 2 — Shared prompt/control-request handling
-- [ ] Spec 3 — `/bgs` visibility command (automated tests pass; manual real-extension checklist pending)
+- [x] Spec 3 — `/bgs` visibility command
 - [ ] Spec 4 — Minimal mobile web UI/API
 - [ ] Spec 5 — Hardening, deployment and compatibility
 
@@ -55,7 +55,7 @@ implementation sessions can pick up one phase at a time.
 |---:|---|---|---|
 | 1 | Spec 1 — Core session bridge | — | Done — automated tests + manual real-extension verification recorded 2026-12-28 |
 | 2 | Spec 2 — Shared prompt/control-request handling | Spec 1 | Done — automated tests + manual real-extension verification recorded 2026-12-29 |
-| 3 | Spec 3 — `/bgs` visibility command | Spec 1 (uses Spec 2 replay semantics) | Automated tests pass; manual real-extension checklist pending |
+| 3 | Spec 3 — `/bgs` visibility command | Spec 1 (uses Spec 2 replay semantics) | Done — automated tests + manual real-extension verification recorded 2026-12-29 |
 | 4 | Spec 4 — Minimal mobile web UI/API | Spec 2, Spec 3 | Prototype exists; lacks `/bgs` filtering and scope tightening |
 | 5 | Spec 5 — Hardening, deployment and compatibility | Spec 1; integrate S2–S4 | Partially started (basic security/tests); deployment/restart policy pending |
 
