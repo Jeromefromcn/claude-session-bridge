@@ -57,7 +57,7 @@ implementation sessions can pick up one phase at a time.
 | 2 | Spec 2 — Shared prompt/control-request handling | Spec 1 | Done — automated tests + manual real-extension verification recorded 2026-12-29 |
 | 3 | Spec 3 — `/bgs` visibility command | Spec 1 (uses Spec 2 replay semantics) | Done — automated tests + manual real-extension verification recorded 2026-12-29 |
 | 4 | Spec 4 — Minimal mobile web UI/API | Spec 2, Spec 3 | Done — automated tests + manual loopback/curl verification recorded 2026-12-29 |
-| 5 | Spec 5 — Hardening, deployment and compatibility | Spec 1; integrate S2–S4 | Partially started (basic security/tests); deployment/restart policy pending |
+| 5 | Spec 5 — Hardening, deployment and compatibility | Spec 1; integrate S2–S4 | In progress — automated hardening/docs complete; manual real-extension click-through pending |
 
 Spec 5 items that do not depend on later phases (systemd unit drafting, log/state
 policy, version compatibility notes) may start after Spec 1, but final verification is
@@ -262,19 +262,19 @@ verification.
 manual verification steps.
 
 **Must deliver:**
-- [ ] User-service deployment (e.g. systemd user unit) documented, with no secrets committed
+- [x] User-service deployment (e.g. systemd user unit) documented, with no secrets committed
   and settings-edit backup/restore rules; daemon start/stop/log procedures.
-- [ ] State-dir permissions, log retention/rotation, capture/log redaction tests; no
+- [x] State-dir permissions, log retention/rotation, capture/log redaction tests; no
   secrets in repo/logs/captures.
-- [ ] Daemon restart/reboot recovery policy: session metadata/transcript resume behavior,
+- [x] Daemon restart/reboot recovery policy: session metadata/transcript resume behavior,
   documented loss of in-memory pending requests and `/bgs` visibility policy; safe
   failure and diagnostics.
-- [ ] Extension/CLI version support range and upgrade/compatibility process; when to
+- [x] Extension/CLI version support range and upgrade/compatibility process; when to
   re-capture protocol (baseline CLI/extension `2.1.358`, protocol evidence in
   `spike/spike-capture-evidence.md`).
 - [ ] End-to-end acceptance checklist execution, including manual real-extension
   click-through and local custom-router/no-Anthropic-services check.
-- [ ] Decide spike artifact retention/location (keep marked experimental, move, or tag)
+- [x] Decide spike artifact retention/location (keep marked experimental, move, or tag)
   and clean any temporary deployment/state remnants from testing.
 
 **Acceptance references:** AC-6, AC-8; full acceptance criteria in

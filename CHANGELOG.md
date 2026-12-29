@@ -17,5 +17,20 @@ All notable changes to this project are documented here. Format follows
   `list_pending` protocol message.
 - Prototype phone-first web UI and minimal web API (token auth, history, messaging,
   pending prompt answering).
+- `/bgs` visibility command (Spec 3): injected into the extension-facing `initialize`
+  command list; `/bgs`, `/bgs on`, `/bgs off`, and `/bgs status` intercepted with
+  synthetic extension-chat feedback; per-session `bgsVisible` (default hidden) with
+  server-side web API filtering and pending prompt replay on re-enable.
+- Minimal token-free mobile web UI/API (Spec 4): loopback-only API behind nginx TLS +
+  auth, Host/Origin/JSON-content-type CSRF guards, bounded paginated transcript history,
+  pending permission/`AskUserQuestion` cards, and follow-up message composer.
+- Hardening, deployment and compatibility (Spec 5): bounded rotating redacted daemon
+  log (5 MiB active, 3 rotated files, `0600`/`0700` permissions); wrapper auto-spawn
+  passes `--log`; lifecycle diagnostics (`daemon_start`, `worker_stop_requested`,
+  `daemon_stopped`, fatal error handlers); state-dir permission normalization; capture
+  proxy size cap (`CSB_CAPTURE_MAX_BYTES`, one `capture_truncated` marker); web UI
+  pending prompts moved next to the composer with scroll-on-new; docs-only deployment
+  and operations guide; version compatibility and spike retention docs; Spec 5
+  acceptance record.
 - Open-source repository documentation and metadata: MIT license, contributing and
   security guides, changelog, and GitHub issue/PR templates.

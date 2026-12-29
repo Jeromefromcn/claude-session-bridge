@@ -78,6 +78,9 @@ Testing strategy: unit/integration tests for daemon protocol, replay buffering, 
 - `README.md` — goal, non-goals, decisions, architecture summary.
 - `docs/requirements.md` — formal requirements and scope.
 - `docs/roadmap.md` — phased spec roadmap.
+- `docs/deployment.md` — operator guide (topology, CLI/env contract, systemd/nginx reference snippets, restart policy, secrets hygiene; docs-only).
+- `docs/compatibility.md` — Node/extension/CLI support range, upgrade/re-capture process, offline check.
+- `docs/verification/` — per-spec verification and acceptance records.
 - `docs/superpowers/specs/` — per-spec design docs; `docs/superpowers/plans/` — implementation plans.
 - `spike/README.md` — index of archived Phase 0 spike documents.
 - `spike/research-findings.md` — verified facts about extension, CLI, wrappers, protocol, evaluated alternatives.

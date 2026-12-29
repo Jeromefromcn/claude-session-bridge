@@ -4,7 +4,7 @@
 
 Keep the official Claude Code VS Code extension as the desktop UI while a local daemon owns the actual session, so the session survives disconnects and a minimal mobile web UI can view messages and answer prompts.
 
-**Status:** In development — Spec 1 (core session bridge), Spec 2 (shared prompt/control-request handling), Spec 3 (`/bgs` visibility), and Spec 4 (minimal mobile web UI/API) are complete; Spec 5 (hardening, deployment and compatibility) is pending (see [docs/roadmap.md](docs/roadmap.md)). Spike-era notes are archived under [spike/](spike/).
+**Status:** In development — Spec 1 (core session bridge), Spec 2 (shared prompt/control-request handling), Spec 3 (`/bgs` visibility), and Spec 4 (minimal mobile web UI/API) are complete. Spec 5 (hardening, deployment and compatibility) hardening/docs are complete — bounded log rotation, capture size cap, lifecycle diagnostics, docs-only deployment guidance, and compatibility notes — pending the manual real-extension click-through (see [docs/roadmap.md](docs/roadmap.md) and [docs/verification/spec5-acceptance.md](docs/verification/spec5-acceptance.md)). Spike-era notes are archived under [spike/](spike/).
 
 ## Goal
 
@@ -73,13 +73,17 @@ node src/daemon/main.mjs --web-bind 127.0.0.1 --web-port 3888
 ```
 
 - Point VS Code's `claudeCode.claudeProcessWrapper` at `bin/csb-wrapper.sh` (back up/restore the machine settings symlink; do not edit dotfiles permanently). The wrapper preserves the existing direnv behavior and attaches to the daemon over a Unix socket under the state directory (`CSB_SOCKET` overrides).
-- Default state/capture paths are under `~/.local/state/claude-session-bridge/` (logs stay outside the repo; mode 0600).
+- Default state/capture paths are under `~/.local/state/claude-session-bridge/` (logs stay outside the repo; mode 0600; bounded rotation — 5 MiB active log, 3 rotated files).
 - The daemon is auto-spawned detached by the wrapper if not already running; keep the web UI on localhost or Tailscale only, never a public port.
+- Deployment is docs-only in this repository: see [docs/deployment.md](docs/deployment.md) for topology, systemd/nginx reference snippets (copied into `docker-gitops` later), and operations.
 
 ## Documentation
 
 - [docs/requirements.md](docs/requirements.md) — current requirements, scope, `/bgs` semantics, and open questions
 - [docs/roadmap.md](docs/roadmap.md) — phased spec breakdown for implementation sessions
+- [docs/deployment.md](docs/deployment.md) — deployment topology, CLI/env contract, systemd/nginx reference snippets, operations, restart policy, secrets hygiene
+- [docs/compatibility.md](docs/compatibility.md) — Node/extension/CLI support range, upgrade/re-capture process, offline check
+- [docs/verification/](docs/verification/) — per-spec automated and manual verification records
 - [docs/superpowers/specs/](docs/superpowers/specs/) — per-spec design documents
 - [docs/superpowers/plans/](docs/superpowers/plans/) — implementation plans
 - [spike/README.md](spike/README.md) — archived Phase 0 spike documents (design, findings, capture evidence, handoff)

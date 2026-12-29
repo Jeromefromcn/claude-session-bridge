@@ -400,14 +400,22 @@ code remains in its existing paths as existing assets for Spec 1–4.
 
 ## 10. Open questions for review
 
-1. **Deployment/topology:** Is single-user Linux-only correct for v1? Should the web
-   bind be a Tailscale IP, `127.0.0.1` with `tailscale serve`, or SSH tunnel?
-2. **Daemon resilience:** Must sessions survive daemon restart/reboot? What should
-   happen to in-flight turns, pending prompts, and `/bgs` visibility state after daemon
-   restart? (Current expectation: in-memory pending prompts are lost on daemon restart;
-   transcript is retained.)
-3. **Version support:** Which extension/CLI versions must be supported, and what is the
-   upgrade/compatibility policy?
+1. **Deployment/topology:** **Resolved (Spec 5, 2026-12-29):** single-user Linux-only
+   confirmed; daemon web binds `127.0.0.1:3888` only; remote/phone access goes through
+   the user's nginx TLS + auth reverse proxy preserving the external `Host`, reachable
+   only via Tailscale IP or SSH tunnel/localhost; no public port; docs-only deployment
+   delivery with real systemd/nginx assets owned later by `docker-gitops` (Spec 5
+   design §3, §5.2, §6.1).
+2. **Daemon resilience:** **Resolved (Spec 5, 2026-12-29):** Option A — in-memory
+   sessions/pending prompts/`bgsVisible` with no new persistence; graceful stop and
+   crash/reboot terminate workers (`SIGTERM`, 2 s `SIGKILL` fallback); sessions, pending
+   prompts, in-flight turns, and `bgsVisible` are lost; the next start cleans stale
+   lock/socket; extension `--resume <id>` creates a hidden session from the transcript;
+   the web list stays empty until `/bgs on` (Spec 5 design §6.4).
+3. **Version support:** **Resolved (Spec 5, 2026-12-29):** Node.js `>=20` (verified
+   `20.20.2` and `24.14.0`); extension/CLI baseline `2.1.358`; bridge
+   `PROTOCOL_VERSION = 2`; other `2.1.x` best-effort/unverified; upgrade/re-capture
+   process in `docs/compatibility.md`; no runtime version gate (Spec 5 design §6.5).
 4. **Prompt scope:** **Resolved (Spec 2, 2026-12-28):** web UI answers only permission
    and `AskUserQuestion`; `request_user_dialog`, `hook_callback`, `mcp_message`, and
    unknown control requests stay extension-answerable only (Spec 2 design §5.1 A1).
@@ -425,12 +433,16 @@ code remains in its existing paths as existing assets for Spec 1–4.
    auth reverse proxy; mutating API requests are protected by Host/Origin/JSON
    content-type guards; the old `<state-dir>/web-token` file is obsolete and no longer
    generated (Spec 4 design §5.2, §6.1, §6.9).
-9. **Environment provisioning:** Model router credentials come from direnv at launch;
-   how should environment variables be supplied to workers when sessions start from
-   different cwds or after daemon restart?
+9. **Environment provisioning:** **Resolved (Spec 5, 2026-12-29):** workers inherit
+   the extension-attached wrapper environment on each attach (including direnv
+   `ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN` and wrapper offline defaults); the daemon
+   service needs only non-secret configuration and no router credentials (Spec 5 design
+   §6.1).
 10. **Formal acceptance gate:** Is a manual real-extension UI click-through a mandatory
     gate before formal MVP implementation proceeds?
-11. **Spike retention:** Keep/move/tag existing prototype artifacts as described above.
+11. **Spike retention:** **Resolved (Spec 5, 2026-12-29):** keep `spike/` in-repo as
+    experimental/archived Phase 0 evidence and capture tooling; no move, tag, or
+    deletion; formal docs remain under `docs/` (Spec 5 design §6.7).
 12. **Definition of MVP:** Which requirements above are MVP-blocking vs. later phases
     (e.g., daemon restart recovery, service files, compatibility tooling)?
 13. **`/bgs` state persistence:** **Resolved (Spec 3, 2026-12-29):** in-memory per
