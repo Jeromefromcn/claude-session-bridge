@@ -1,6 +1,6 @@
 # Implementation Roadmap
 
-Status: **draft (2026-12-28)**
+Status: **completed (2026-12-29)**
 Source of truth: [requirements.md](requirements.md)
 Protocol evidence: [spike-capture-evidence.md](../spike/spike-capture-evidence.md),
 [spike-capture-protocol.md](../spike/spike-capture-protocol.md),
