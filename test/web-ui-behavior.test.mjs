@@ -150,6 +150,73 @@ function detailFor(id, text, pending = []) {
   };
 }
 
+test('history hides AskUserQuestion tool summaries while keeping other tools and text', async () => {
+  const { elements, document, window } = makeDom();
+  const detail = {
+    session: { id: 'A', title: 'Session A', alive: true },
+    pending: [],
+    history: {
+      source: 'transcript',
+      messages: [
+        {
+          id: 'A:1',
+          role: 'assistant',
+          text: '',
+          truncated: false,
+          tools: [{ name: 'AskUserQuestion', inputPreview: '{"questions":[{"question":"Q?"}]}' }],
+          toolsTotal: 1,
+          toolsTruncated: false,
+          timestamp: null,
+        },
+        {
+          id: 'A:2',
+          role: 'assistant',
+          text: 'Let me check',
+          truncated: false,
+          tools: [
+            { name: 'AskUserQuestion', inputPreview: '{"questions":[]}' },
+            { name: 'Bash', inputPreview: 'ls -la' },
+          ],
+          toolsTotal: 2,
+          toolsTruncated: false,
+          timestamp: null,
+        },
+      ],
+      hasMore: false,
+      nextCursor: null,
+    },
+  };
+  const fetchStub = async (url) => {
+    if (url === '/api/sessions') {
+      return jsonResponse(200, { sessions: [{ id: 'A', title: 'Session A', alive: true, pendingCount: 0 }] });
+    }
+    if (url.startsWith('/api/sessions/A?')) return jsonResponse(200, detail);
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  const context = {
+    document,
+    window,
+    fetch: fetchStub,
+    setInterval: () => 0,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+  };
+  vm.createContext(context);
+  vm.runInContext(scriptSource, context);
+
+  await waitUntil(
+    () => elements.sessionList.children.length === 1 && elements.sessionList.children[0].tagName === 'BUTTON',
+    'session card',
+  );
+  elements.sessionList.children[0].click();
+  await waitUntil(() => collectText(elements.messages).includes('Let me check'), 'session detail');
+
+  const texts = collectText(elements.messages);
+  assert.equal(texts.some((text) => text.includes('AskUserQuestion')), false);
+  assert.ok(texts.includes('tool: Bash ls -la'));
+  assert.equal(elements.messages.children.length, 1, 'message with only AskUserQuestion must not render an empty bubble');
+});
+
 test('switching sessions clears the previous session DOM and composer draft before the new detail loads', async () => {
   const { elements, document, window } = makeDom();
   let resolveBDetail;

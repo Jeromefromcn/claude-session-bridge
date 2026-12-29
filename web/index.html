@@ -372,6 +372,9 @@
     parent.appendChild(div);
   }
 
+  // Questions are shown by the interactive prompt panel, not as raw tool JSON in history.
+  const HIDDEN_HISTORY_TOOLS = new Set(['AskUserQuestion']);
+
   function mergeMessages(older, latest) {
     const byId = new Map();
     const order = [];
@@ -403,6 +406,8 @@
       return;
     }
     for (const message of messages) {
+      const tools = (message.tools || []).filter((tool) => !HIDDEN_HISTORY_TOOLS.has(tool.name));
+      if (!message.text && !message.truncated && tools.length === 0 && !message.toolsTruncated) continue;
       const bubble = document.createElement('div');
       bubble.className = 'msg ' + (message.role === 'user' ? 'user' : 'assistant');
       if (message.text) {
@@ -413,7 +418,7 @@
       if (message.truncated) {
         addTextBlock(bubble, 'truncation-marker', '… (truncated)');
       }
-      for (const tool of message.tools || []) {
+      for (const tool of tools) {
         const toolNode = document.createElement('div');
         toolNode.className = 'tool';
         toolNode.textContent = 'tool: ' + tool.name + (tool.inputPreview ? ' ' + tool.inputPreview : '');
