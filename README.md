@@ -4,7 +4,7 @@
 
 Keep the official Claude Code VS Code extension as the desktop UI while a local daemon owns the actual session, so the session survives disconnects and a minimal mobile web UI can view messages and answer prompts.
 
-**Status:** In development — Spec 1 (core session bridge) and Spec 2 (shared prompt/control-request handling) are complete; Spec 3 (`/bgs` visibility), Spec 4 (minimal mobile web UI/API), and Spec 5 (hardening, deployment and compatibility) are pending (see [docs/roadmap.md](docs/roadmap.md)). Spike-era notes are archived under [spike/](spike/).
+**Status:** In development — Spec 1 (core session bridge), Spec 2 (shared prompt/control-request handling), Spec 3 (`/bgs` visibility), and Spec 4 (minimal mobile web UI/API) are complete; Spec 5 (hardening, deployment and compatibility) is pending (see [docs/roadmap.md](docs/roadmap.md)). Spike-era notes are archived under [spike/](spike/).
 
 ## Goal
 
@@ -68,13 +68,12 @@ spike/      archived Phase 0 capture evidence, research findings, prototype hand
 # Tests (Node 20+)
 node --test test/*.test.mjs
 
-# Daemon (localhost web UI at http://127.0.0.1:3888, token in state dir)
+# Daemon (loopback web UI at http://127.0.0.1:3888; no daemon token)
 node src/daemon/main.mjs --web-bind 127.0.0.1 --web-port 3888
-cat ~/.local/state/claude-session-bridge/web-token
 ```
 
 - Point VS Code's `claudeCode.claudeProcessWrapper` at `bin/csb-wrapper.sh` (back up/restore the machine settings symlink; do not edit dotfiles permanently). The wrapper preserves the existing direnv behavior and attaches to the daemon over a Unix socket under the state directory (`CSB_SOCKET` overrides).
-- Default state/capture paths are under `~/.local/state/claude-session-bridge/` (logs and web token stay outside the repo; mode 0600).
+- Default state/capture paths are under `~/.local/state/claude-session-bridge/` (logs stay outside the repo; mode 0600).
 - The daemon is auto-spawned detached by the wrapper if not already running; keep the web UI on localhost or Tailscale only, never a public port.
 
 ## Documentation
@@ -87,9 +86,17 @@ cat ~/.local/state/claude-session-bridge/web-token
 
 ## Security
 
-- The web API/UI requires local token auth; the token lives under
-  `~/.local/state/claude-session-bridge/` (mode `0600`).
-- Bind the web server to loopback or Tailscale only — never a public port.
+- The daemon web server binds loopback only by default (`127.0.0.1:3888`) and has no
+  daemon-side token. Remote/phone access must go through an authenticating TLS reverse
+  proxy (nginx) that preserves the external `Host` header
+  (`proxy_set_header Host $http_host`) and lists the external hostname in
+  `CSB_WEB_ALLOWED_HOSTS` (e.g. `CSB_WEB_ALLOWED_HOSTS=csb.example.ts.net`).
+- Mutating API requests are guarded against CSRF/DNS rebinding: the `Host` must be
+  allowlisted, a present `Origin` must match the `Host` (ports ignored), and `POST`
+  requests must use `Content-Type: application/json`.
+- Never expose the daemon as a public port. The old
+  `~/.local/state/claude-session-bridge/web-token` file is obsolete and no longer
+  generated; you may delete it.
 - Logs and captures redact tokens and secrets.
 - Report vulnerabilities per [SECURITY.md](SECURITY.md).
 

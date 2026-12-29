@@ -11,8 +11,8 @@
   - `src/wrapper/bridge.mjs` + `bin/csb-wrapper.sh` preserve the direnv wrapper behavior, connect to the daemon over a Unix socket, buffer extension stdin until attach, forward stream-json frames, and detach without killing the worker.
   - New sessions, disconnect survival, reattach via `--resume <provider-session-id>` (same live worker, context restored), permission and `AskUserQuestion` resolution, first-valid-response-wins, and dead-worker revival are covered by `node --test test/*.test.mjs` (16 tests passing).
 - Minimal phone-first mobile UI is implemented:
-  - `web/index.html` served by the daemon; token-protected API for session list, transcript history, pending permission/`AskUserQuestion` responses, and sending messages.
-  - Default bind is `127.0.0.1:3888`; token is read from `CSB_WEB_TOKEN` or generated in `<state-dir>/web-token` (mode 0600). Keep it localhost-only or Tailscale-only; no public port.
+  - `web/index.html` served by the daemon; token-free API for session list, bounded paginated history, pending permission/`AskUserQuestion` responses, and sending messages.
+  - Default bind is `127.0.0.1:3888`. The daemon is loopback-only with no daemon token; remote access goes through the user's nginx TLS + auth reverse proxy preserving the external `Host` (`proxy_set_header Host $http_host`), with the external hostname listed in `CSB_WEB_ALLOWED_HOSTS` (e.g. `CSB_WEB_ALLOWED_HOSTS=csb.example.ts.net`). Mutating requests require `Content-Type: application/json` and a matching `Origin` when present; unknown `Host` values return 403. The old `<state-dir>/web-token` file is obsolete and no longer generated.
   - Real-CLI E2E verified: mobile message sent while an extension-like client was attached appeared live in that client; transcript history loaded; permission and `AskUserQuestion` answers round-tripped through the daemon.
 
 ## Commands
@@ -29,8 +29,7 @@ node src/daemon/main.mjs \
   --log "$HOME/.local/state/claude-session-bridge/daemon.log" \
   --web-bind 127.0.0.1 --web-port 3888
 
-# Read the mobile UI token, then open http://127.0.0.1:3888
-cat ~/.local/state/claude-session-bridge/web-token
+# Open http://127.0.0.1:3888 (no token required on loopback)
 
 # Probe the real CLI through a wrapper
 node spike/src/drive-cli.mjs --scenario basic
@@ -66,7 +65,7 @@ The headless server cannot click the extension webview to open/type in a fresh c
    - user service setup (systemd user unit) documented, not committed with secrets;
    - version pinning/compatibility notes for extension/CLI upgrades;
    - revisit `request_user_dialog` handling and hook callback compatibility on reattach if needed.
-3. Security: confirm web bind/auth assumptions for Tailscale/reverse-proxy; never commit `web-token`, captures, or environment secrets.
+3. Security/deployment (Spec 5): configure the nginx TLS + auth reverse proxy and `CSB_WEB_ALLOWED_HOSTS` for remote/phone access; keep the daemon loopback-only; never commit captures or environment secrets.
 
 ## Safety rules
 

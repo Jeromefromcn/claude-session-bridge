@@ -46,7 +46,7 @@ implementation sessions can pick up one phase at a time.
 - [x] Spec 1 — Core session bridge
 - [x] Spec 2 — Shared prompt/control-request handling
 - [x] Spec 3 — `/bgs` visibility command
-- [ ] Spec 4 — Minimal mobile web UI/API
+- [x] Spec 4 — Minimal mobile web UI/API
 - [ ] Spec 5 — Hardening, deployment and compatibility
 
 ## Phase order and dependencies
@@ -56,7 +56,7 @@ implementation sessions can pick up one phase at a time.
 | 1 | Spec 1 — Core session bridge | — | Done — automated tests + manual real-extension verification recorded 2026-12-28 |
 | 2 | Spec 2 — Shared prompt/control-request handling | Spec 1 | Done — automated tests + manual real-extension verification recorded 2026-12-29 |
 | 3 | Spec 3 — `/bgs` visibility command | Spec 1 (uses Spec 2 replay semantics) | Done — automated tests + manual real-extension verification recorded 2026-12-29 |
-| 4 | Spec 4 — Minimal mobile web UI/API | Spec 2, Spec 3 | Prototype exists; lacks `/bgs` filtering and scope tightening |
+| 4 | Spec 4 — Minimal mobile web UI/API | Spec 2, Spec 3 | Done — automated tests + manual loopback/curl verification recorded 2026-12-29 |
 | 5 | Spec 5 — Hardening, deployment and compatibility | Spec 1; integrate S2–S4 | Partially started (basic security/tests); deployment/restart policy pending |
 
 Spec 5 items that do not depend on later phases (systemd unit drafting, log/state
@@ -209,38 +209,46 @@ session metadata from Spec 1/2.
 **Covers:** FR-5, FR-6, FR-7, FR-8; NFR-2, NFR-3, NFR-4, NFR-9, NFR-10; AC-5, AC-7,
 AC-10.
 
-**Goal:** Minimal phone-first web UI and token-protected API for `/bgs`-visible
-sessions only: view sessions/history, answer permission/`AskUserQuestion` prompts, and
-exchange follow-up messages.
+**Goal:** Minimal phone-first web UI and loopback-only API (behind nginx TLS + auth
+for remote access) for `/bgs`-visible sessions only: view bounded/paginated
+sessions/history, answer permission/`AskUserQuestion` prompts, and exchange follow-up
+messages.
 
 **Existing assets:**
 - `src/daemon/web.mjs`, `src/daemon/history.mjs`, `web/index.html`
-- `test/web-api.test.mjs` (token auth, message delivery, permission/AskUserQuestion
-  flows)
+- `test/web-api.test.mjs` (message delivery, guards, pagination,
+  permission/AskUserQuestion flows), `test/history.test.mjs`,
+  `test/redact.test.mjs`, `test/web-ui-static.test.mjs`
 
 **Must deliver:**
-- [ ] Local token auth for all API/UI endpoints; default bind loopback or Tailscale-only;
-  documented token location/rotation handling (no secret logs/repo).
-- [ ] Session list filtered to `/bgs`-visible sessions; session selection.
-- [ ] Transcript/history view consistent with local Claude transcript/daemon events;
-  history scope/pagination/limits decided and bounded.
-- [ ] Pending prompt cards for permission and `AskUserQuestion` using Spec 2 shape;
+- [x] Loopback-only daemon web server with no daemon-side token; remote access via
+  authenticating TLS reverse proxy (nginx) preserving the external `Host`; Host/Origin/
+  JSON-content-type CSRF/DNS-rebinding guards via `CSB_WEB_ALLOWED_HOSTS`; old
+  `web-token` file obsolete and no longer generated.
+- [x] Session list filtered to `/bgs`-visible sessions; session selection.
+- [x] Transcript/history view consistent with local Claude transcript/daemon events;
+  bounded pagination (latest 50 default, max 200, cursor), per-message 4000-char text
+  cap and 10-tool summary cap, bounded title head read.
+- [x] Pending prompt cards for permission and `AskUserQuestion` using Spec 2 shape;
   answering sends valid control response; resolved/duplicate handling reflected;
   pending prompts appear only for visible sessions.
-- [ ] Message composer: sends follow-up messages as normal user turns into live session;
+- [x] Message composer: sends follow-up messages as normal user turns into live session;
   messages/results visible in extension and history.
-- [ ] Phone-first responsive minimal UI; explicit exclusion of model/provider selection,
+- [x] Phone-first responsive minimal UI; explicit exclusion of model/provider selection,
   config, file browsing/editing, terminal, analytics, notifications, admin/session
   lifecycle controls; error/loading/empty states.
-- [ ] Tests for auth, filtering, history, prompts, messaging, redaction; optionally real
-  CLI E2E coverage as in handoff.
+- [x] Tests for guards, filtering, bounded history, prompts, messaging, redaction, UI
+  static checks; loopback/curl manual verification recorded.
 
 **Acceptance references:** AC-5, AC-7, AC-10; AC-4/AC-9 at UI level.
 
-**Decisions to settle in this phase:**
-- History scope: full transcript vs recent window/pagination.
-- Token auth UX (login page/cookie vs bearer token in UI) and rotation guidance.
-- Exact message-history rendering format and truncation limits.
+**Decisions settled in this phase:**
+- History scope: latest 50 messages by default with opaque cursor for older pages,
+  max 200 per page; 4000-char text cap, 10 tool summaries per message (160-char previews).
+- Auth posture: no daemon token; daemon loopback-only; nginx TLS + auth for remote
+  access; Host/Origin/JSON-content-type CSRF guards (Spec 4 design §5.2).
+- History rendering: plain-text bubbles + monospace tool lines with "Load earlier",
+  truncation markers, and merge-by-id polling (Spec 4 design §5.3, §6.6).
 
 ---
 
@@ -255,7 +263,7 @@ manual verification steps.
 
 **Must deliver:**
 - [ ] User-service deployment (e.g. systemd user unit) documented, with no secrets committed
-  and settings-edit backup/restore rules; daemon start/stop/log/token procedures.
+  and settings-edit backup/restore rules; daemon start/stop/log procedures.
 - [ ] State-dir permissions, log retention/rotation, capture/log redaction tests; no
   secrets in repo/logs/captures.
 - [ ] Daemon restart/reboot recovery policy: session metadata/transcript resume behavior,

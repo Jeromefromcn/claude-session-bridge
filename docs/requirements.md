@@ -129,10 +129,12 @@ behavior and commands are left unchanged.
 - **Model/runtime constraints:** local Claude Code CLI/SDK only, custom router via
   `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`; disable nonessential traffic,
   telemetry, and auto-update where applicable; no custom `CLAUDE_CONFIG_DIR`.
-- **Security baseline:** local token auth for the web API, loopback or Tailscale-only
-  binding by default, redaction of secrets in logs/captures, no secrets in the repo.
+- **Security baseline:** loopback or Tailscale-only binding by default with no
+  daemon-side token; remote access through an authenticating TLS reverse proxy (nginx)
+  forwarding the external `Host`; CSRF guards (Host/Origin/JSON content-type) on
+  mutating API requests; redaction of secrets in logs/captures; no secrets in the repo.
 - **Operational baseline:** daemon suitable for running as a user service; documented
-  start/stop/log/token handling; repeatable tests for protocol, connect/disconnect,
+  start/stop/log handling; repeatable tests for protocol, connect/disconnect,
   prompt resolution, `/bgs` visibility, and redaction.
 - **Spike carry-over:** existing Phase 0 capture tooling and documentation remain
   available as evidence and as a basis for verification, clearly marked as experimental.
@@ -263,7 +265,9 @@ final review.
 
 ### FR-5 Mobile/web UI
 
-- FR-5.1 The daemon must serve a phone-first web UI with local token/password access.
+- FR-5.1 The daemon must serve a phone-first web UI without daemon-side token auth;
+  it must bind loopback (or Tailscale-only) and remote access must only go through an
+  authenticating TLS reverse proxy (nginx).
 - FR-5.2 The UI must list only sessions currently marked `/bgs`-visible by the
   extension, and allow selecting a session.
 - FR-5.3 The UI must display message history for the selected session.
@@ -294,8 +298,10 @@ final review.
 
 ### FR-8 Security and privacy
 
-- FR-8.1 Mobile API endpoints must require the local token; UI access must use the same
-  auth.
+- FR-8.1 The daemon web API/UI must bind loopback (or Tailscale-only) and must not
+  require a daemon-side token; non-loopback access must go through an authenticating
+  TLS reverse proxy (nginx). Mutating API requests must reject cross-origin browser
+  requests (Origin check + JSON content type).
 - FR-8.2 Default network binding must be loopback or Tailscale-only; no public port.
 - FR-8.3 Logs and captures must redact credentials/tokens and truncate large payloads;
   capture files must stay out of the repo with restrictive permissions.
@@ -347,8 +353,10 @@ final review.
   may be lost on daemon restart unless restart recovery is later implemented; this
   limitation must be documented. No idle-timeout expiration of pending prompts is
   required (see 5.2). Daemon restart recovery requirements are a review question below.
-- **NFR-2 Security:** local-only auth and binding by default; least privilege (user
-  service, no root); redaction; no secret persistence in repo/logs.
+- **NFR-2 Security:** loopback binding by default behind an authenticating TLS reverse
+  proxy (nginx) for remote access, with no daemon-side token; CSRF guards (Origin check
+  + JSON content type) on mutating API requests; least privilege (user service, no
+  root); redaction; no secret persistence in repo/logs.
 - **NFR-3 Privacy/offline operation:** no telemetry, auto-update, cloud calls, or
   Anthropic service dependencies; all model traffic goes only to the configured local
   router via the local harness.
@@ -365,7 +373,8 @@ final review.
   to diagnose attach/detach/reconnect/prompt/`/bgs` issues without logging secret
   payloads.
 - **NFR-8 Deployability:** daemon can run as a user service (systemd or equivalent)
-  with documented setup; no public exposure; token rotation/backup guidance.
+  with documented setup; no public exposure; remote access only through the
+  authenticating TLS reverse proxy; legacy `web-token` files are obsolete.
 - **NFR-9 Mobile usability:** phone-first responsive layout; key actions (allow/deny,
   answer, send, view history) usable with one hand and small viewport.
 - **NFR-10 Data handling:** conversation transcripts remain in Claude Code's normal
@@ -411,8 +420,11 @@ code remains in its existing paths as existing assets for Spec 1–4.
 7. **Session lifecycle APIs:** Confirm web UI has no stop/interrupt/delete controls and
    `/bgs` off is hide-only. Current assumption: mobile may view, answer prompts, and
    exchange messages; no extra lifecycle controls.
-8. **Auth/security model:** Token-only vs. password/TOTP; rotation; acceptable log
-   retention; threat model for local users on the host.
+8. **Auth/security model:** **Resolved (Spec 4, 2026-12-29):** no daemon token; the
+   daemon binds loopback-only and remote access goes through the user's nginx TLS +
+   auth reverse proxy; mutating API requests are protected by Host/Origin/JSON
+   content-type guards; the old `<state-dir>/web-token` file is obsolete and no longer
+   generated (Spec 4 design §5.2, §6.1, §6.9).
 9. **Environment provisioning:** Model router credentials come from direnv at launch;
    how should environment variables be supplied to workers when sessions start from
    different cwds or after daemon restart?
@@ -453,8 +465,9 @@ code remains in its existing paths as existing assets for Spec 1–4.
   the extension conversation/history; responses are visible in both.
 - AC-6: End-to-end model responses use only the local harness + custom router with no
   Anthropic login/services; telemetry/auto-update are disabled.
-- AC-7: Web UI/API requires local token auth, binds only locally/Tailscale, and no
-  secrets appear in repo, logs, or captures.
+- AC-7: Web UI/API binds locally and relies on the nginx TLS + auth layer for remote
+  access, rejects cross-origin/non-JSON mutating requests, and no secrets appear in
+  repo, logs, or captures.
 - AC-8: Daemon remains alive independently and has documented user-service operation;
   machine settings changes are backed up/restored and dotfiles remain untouched.
 - AC-9: `/bgs` enters/exits a session from the web UI: after `/bgs on` it is listed,

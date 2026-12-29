@@ -24,7 +24,7 @@ Status: Phase 0 capture complete via probe harness; minimal daemon + bridge wrap
 - Do not patch the official extension bundle.
 - Never commit secrets or tokens; redact captured logs.
 - Keep mobile UI scope minimal: session list/history, permission + `AskUserQuestion` answers, message composer.
-- Auth for mobile UI: local token/password, localhost or Tailscale-only; no public port.
+- Auth for mobile UI: daemon loopback-only, nginx layer provides TLS + authentication, no daemon token, CSRF guard on API.
 
 ## Architecture (planned)
 
