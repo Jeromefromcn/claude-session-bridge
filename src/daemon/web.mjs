@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -24,13 +23,6 @@ function json(res, status, payload) {
     'Referrer-Policy': 'no-referrer',
   });
   res.end(body);
-}
-
-function tokensEqual(a, b) {
-  const left = Buffer.from(String(a));
-  const right = Buffer.from(String(b));
-  if (left.length !== right.length) return false;
-  return crypto.timingSafeEqual(left, right);
 }
 
 function readBody(req) {
@@ -67,12 +59,43 @@ function sessionSummary(session) {
   };
 }
 
+function normalizeHostname(value) {
+  if (typeof value !== 'string') return '';
+  let host = value.trim().toLowerCase();
+  if (!host) return '';
+  if (host.startsWith('[')) {
+    const end = host.indexOf(']');
+    if (end < 0) return '';
+    host = host.slice(1, end);
+  } else if (host.includes(':')) {
+    const idx = host.lastIndexOf(':');
+    if (host.indexOf(':') === idx && /^\d+$/.test(host.slice(idx + 1))) {
+      host = host.slice(0, idx);
+    }
+  }
+  return host;
+}
+
+function buildAllowedHosts(allowedHosts, bind) {
+  const allowed = new Set(['localhost', '127.0.0.1', '::1']);
+  const bindHost = normalizeHostname(bind);
+  if (bindHost && bindHost !== '0.0.0.0' && bindHost !== '::') allowed.add(bindHost);
+  const entries = Array.isArray(allowedHosts)
+    ? allowedHosts
+    : String(allowedHosts || '').split(',');
+  for (const entry of entries) {
+    const host = normalizeHostname(String(entry || ''));
+    if (host) allowed.add(host);
+  }
+  return allowed;
+}
+
 export class WebServer {
-  constructor(daemon, options) {
+  constructor(daemon, options = {}) {
     this.daemon = daemon;
     this.bind = options.bind || '127.0.0.1';
     this.port = options.port ?? 3888;
-    this.token = options.token || '';
+    this.allowedHosts = buildAllowedHosts(options.allowedHosts, this.bind);
     this.server = null;
     this.indexHtml = '';
   }
@@ -103,17 +126,6 @@ export class WebServer {
     this.server = null;
   }
 
-  authorized(req) {
-    if (!this.token) return false;
-    const header = req.headers.authorization || '';
-    if (header.startsWith('Bearer ')) {
-      return tokensEqual(header.slice('Bearer '.length), this.token);
-    }
-    const alt = req.headers['x-csb-token'];
-    if (typeof alt === 'string') return tokensEqual(alt, this.token);
-    return false;
-  }
-
   async handle(req, res) {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const pathname = url.pathname;
@@ -136,8 +148,27 @@ export class WebServer {
       return;
     }
 
-    if (!this.authorized(req)) {
-      json(res, 401, { error: 'unauthorized' });
+    const hostName = normalizeHostname(req.headers.host || '');
+    if (!hostName || !this.allowedHosts.has(hostName)) {
+      json(res, 403, { error: 'forbidden host' });
+      return;
+    }
+
+    if (req.headers.origin !== undefined) {
+      let originHost = '';
+      try {
+        originHost = normalizeHostname(new URL(req.headers.origin).hostname);
+      } catch {
+        originHost = '';
+      }
+      if (!originHost || originHost !== hostName) {
+        json(res, 403, { error: 'forbidden origin' });
+        return;
+      }
+    }
+
+    if (req.method === 'POST' && !String(req.headers['content-type'] || '').toLowerCase().startsWith('application/json')) {
+      json(res, 415, { error: 'content-type must be application/json' });
       return;
     }
 

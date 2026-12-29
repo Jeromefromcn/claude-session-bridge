@@ -1,8 +1,5 @@
 #!/usr/bin/env node
-import fs from 'node:fs';
-import path from 'node:path';
-import { randomBytes } from 'node:crypto';
-import { getMaxLineBytes, getSocketPath, getStateDir } from '../shared/protocol.mjs';
+import { getMaxLineBytes, getSocketPath } from '../shared/protocol.mjs';
 import { Daemon } from './daemon.mjs';
 import { createLogger } from './log.mjs';
 import { WebServer } from './web.mjs';
@@ -31,19 +28,6 @@ function log(message) {
   logger.log(message);
 }
 
-function resolveWebToken() {
-  if (process.env.CSB_WEB_TOKEN) return { token: process.env.CSB_WEB_TOKEN, source: 'env' };
-  const tokenPath = path.join(getStateDir(), 'web-token');
-  try {
-    const existing = fs.readFileSync(tokenPath, 'utf8').trim();
-    if (existing.length >= 16) return { token: existing, source: tokenPath };
-  } catch { /* generate a new token */ }
-  fs.mkdirSync(path.dirname(tokenPath), { recursive: true, mode: 0o700 });
-  const token = randomBytes(32).toString('hex');
-  fs.writeFileSync(tokenPath, `${token}\n`, { mode: 0o600 });
-  return { token, source: tokenPath };
-}
-
 const daemon = new Daemon({ socketPath: options.socketPath, log, maxLineBytes: getMaxLineBytes(process.env) });
 let webServer = null;
 
@@ -65,10 +49,12 @@ process.on('SIGHUP', () => { shutdown('SIGHUP'); });
 daemon.start().then(async () => {
   if (!options.webEnabled) return;
   try {
-    const { token, source } = resolveWebToken();
-    webServer = new WebServer(daemon, { bind: options.webBind, port: options.webPort, token });
+    webServer = new WebServer(daemon, {
+      bind: options.webBind,
+      port: options.webPort,
+      allowedHosts: process.env.CSB_WEB_ALLOWED_HOSTS || '',
+    });
     await webServer.start();
-    log(`web_token_source ${source}`);
   } catch (err) {
     log(`web_start_failed message=${JSON.stringify(String(err.message))}`);
     try { if (webServer) await webServer.stop(); } catch { /* ignore */ }

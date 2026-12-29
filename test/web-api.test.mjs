@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,7 +13,6 @@ const repoRoot = path.resolve(__dirname, '..');
 const daemonMainPath = path.join(repoRoot, 'src', 'daemon', 'main.mjs');
 const wrapperPath = path.join(repoRoot, 'bin', 'csb-wrapper.sh');
 const fakeWorkerPath = path.join(__dirname, 'fixtures', 'fake-worker-cli.mjs');
-const TEST_TOKEN = 'test-token-1234567890';
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -41,7 +41,7 @@ async function waitFor(predicate, timeoutMs = 5000, label = 'condition') {
   throw new Error(`timeout waiting for ${label}`);
 }
 
-async function startDaemonWithWeb(t) {
+async function startDaemonWithWeb(t, { env = {} } = {}) {
   const dir = makeTempDir();
   const socketPath = path.join(dir, 'daemon.sock');
   const logPath = path.join(dir, 'daemon.log');
@@ -49,7 +49,7 @@ async function startDaemonWithWeb(t) {
     process.execPath,
     [daemonMainPath, '--socket', socketPath, '--log', logPath, '--web-bind', '127.0.0.1', '--web-port', '0'],
     {
-      env: { ...process.env, CSB_WEB_TOKEN: TEST_TOKEN, CSB_STATE_DIR: dir },
+      env: { ...process.env, CSB_STATE_DIR: dir, ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   );
@@ -77,19 +77,39 @@ async function startDaemonWithWeb(t) {
   return { dir, socketPath, logPath, webUrl, proc };
 }
 
-async function apiFetch(webUrl, pathname, { token = TEST_TOKEN, method = 'GET', body } = {}) {
-  const headers = {};
-  if (token) headers.Authorization = `Bearer ${token}`;
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
+async function apiFetch(webUrl, pathname, { method = 'GET', body, headers = {} } = {}) {
+  const requestHeaders = { ...headers };
+  if (body !== undefined && !Object.keys(requestHeaders).some((key) => key.toLowerCase() === 'content-type')) {
+    requestHeaders['Content-Type'] = 'application/json';
+  }
   const response = await fetch(`${webUrl}${pathname}`, {
     method,
-    headers,
+    headers: requestHeaders,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   let data = null;
   const text = await response.text();
   try { data = JSON.parse(text); } catch { data = text; }
   return { status: response.status, data, text };
+}
+
+function rawRequest(webUrl, { method = 'GET', pathname = '/', headers = {}, body } = {}) {
+  const url = new URL(webUrl);
+  return new Promise((resolve, reject) => {
+    const req = http.request({ hostname: url.hostname, port: url.port, path: pathname, method, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        let data = null;
+        try { data = JSON.parse(text); } catch { data = text; }
+        resolve({ status: res.statusCode, data, text });
+      });
+    });
+    req.on('error', reject);
+    if (body !== undefined) req.write(typeof body === 'string' ? body : JSON.stringify(body));
+    req.end();
+  });
 }
 
 class TestClient {
@@ -245,21 +265,73 @@ function protocolRequest(socketPath, message, predicate, label = 'protocol respo
   });
 }
 
-test('web UI is served and API requires the bearer token', async (t) => {
+test('web UI is served without token and API works on loopback', async (t) => {
   const daemon = await startDaemonWithWeb(t);
   const page = await fetch(`${daemon.webUrl}/`);
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.match(html, /Claude Session Bridge/);
-  assert.match(html, /Enter access token/);
+  assert.equal(fs.existsSync(path.join(daemon.dir, 'web-token')), false);
 
-  const noAuth = await apiFetch(daemon.webUrl, '/api/sessions', { token: '' });
-  assert.equal(noAuth.status, 401);
-  const badAuth = await apiFetch(daemon.webUrl, '/api/sessions', { token: 'wrong-token' });
-  assert.equal(badAuth.status, 401);
-  const goodAuth = await apiFetch(daemon.webUrl, '/api/sessions');
-  assert.equal(goodAuth.status, 200);
-  assert.deepEqual(goodAuth.data.sessions, []);
+  const sessions = await apiFetch(daemon.webUrl, '/api/sessions');
+  assert.equal(sessions.status, 200);
+  assert.deepEqual(sessions.data.sessions, []);
+});
+
+test('API rejects cross-origin, non-JSON, and unknown-host requests', async (t) => {
+  const daemon = await startDaemonWithWeb(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => client.kill());
+  await initializeClient(client, 'init-1');
+  await enableBgs(client);
+  const sessions = await apiFetch(daemon.webUrl, '/api/sessions');
+  const sessionId = sessions.data.sessions[0].id;
+  const detailPath = `/api/sessions/${sessionId}`;
+  const origin = new URL(daemon.webUrl).origin;
+
+  const plain = await apiFetch(daemon.webUrl, `${detailPath}/messages`, {
+    method: 'POST', body: { text: 'csrf-plain' }, headers: { 'Content-Type': 'text/plain' },
+  });
+  assert.equal(plain.status, 415);
+  assert.deepEqual(plain.data, { error: 'content-type must be application/json' });
+
+  const foreignOrigin = await apiFetch(daemon.webUrl, `${detailPath}/messages`, {
+    method: 'POST', body: { text: 'csrf-origin' }, headers: { Origin: 'https://evil.example' },
+  });
+  assert.equal(foreignOrigin.status, 403);
+  assert.deepEqual(foreignOrigin.data, { error: 'forbidden origin' });
+
+  const badHost = await rawRequest(daemon.webUrl, { pathname: detailPath, headers: { Host: 'evil.example' } });
+  assert.equal(badHost.status, 403);
+  assert.deepEqual(badHost.data, { error: 'forbidden host' });
+
+  const badOriginGet = await rawRequest(daemon.webUrl, { pathname: detailPath, headers: { Origin: 'https://evil.example' } });
+  assert.equal(badOriginGet.status, 403);
+
+  const sameOrigin = await apiFetch(daemon.webUrl, `${detailPath}/messages`, {
+    method: 'POST', body: { text: 'same-origin' }, headers: { Origin: origin },
+  });
+  assert.equal(sameOrigin.status, 202);
+  await waitFor(
+    () => readState(stateFile).some((item) => item.event === 'user_message' && item.text === 'same-origin'),
+    5000, 'worker got same-origin message',
+  );
+  assert.equal(readState(stateFile).some((item) => item.text === 'csrf-plain' || item.text === 'csrf-origin'), false);
+});
+
+test('allowed external host and port-insensitive Origin match are accepted', async (t) => {
+  const daemon = await startDaemonWithWeb(t, { env: { CSB_WEB_ALLOWED_HOSTS: 'csb.example.ts.net' } });
+  const proxied = await rawRequest(daemon.webUrl, {
+    pathname: '/api/sessions',
+    headers: { Host: 'csb.example.ts.net', Origin: 'https://csb.example.ts.net:8443' },
+  });
+  assert.equal(proxied.status, 200);
+  const withPort = await rawRequest(daemon.webUrl, {
+    pathname: '/api/sessions',
+    headers: { Host: 'csb.example.ts.net:8443', Origin: 'https://csb.example.ts.net' },
+  });
+  assert.equal(withPort.status, 200);
 });
 
 test('mobile message is delivered to the session and visible to an attached extension client', async (t) => {
