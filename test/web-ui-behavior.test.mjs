@@ -243,3 +243,52 @@ test('new pending prompt scrolls to the composer area once and resets on session
   await pollFn();
   assert.equal(scrollCalls.length, scrollsAfterPending, 'same pending prompt must not re-scroll');
 });
+
+test('switching sessions resets seen pending prompt ids so the prompt scrolls again', async () => {
+  const { elements, document, window } = makeDom();
+  const scrollCalls = [];
+  window.scrollTo = (...args) => scrollCalls.push(args);
+  const pendingA = [{ request_id: 'req-a', subtype: 'can_use_tool', tool_name: 'Write', description: '', input: {} }];
+  const fetchStub = async (url) => {
+    if (url === '/api/sessions') {
+      return jsonResponse(200, {
+        sessions: [
+          { id: 'A', title: 'Session A', alive: true, pendingCount: 1 },
+          { id: 'B', title: 'Session B', alive: true, pendingCount: 0 },
+        ],
+      });
+    }
+    if (url.startsWith('/api/sessions/A?')) return jsonResponse(200, detailFor('A', 'A-msg', pendingA));
+    if (url.startsWith('/api/sessions/B?')) return jsonResponse(200, detailFor('B', 'B-msg'));
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  const context = {
+    document,
+    window,
+    fetch: fetchStub,
+    setInterval: () => 0,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+  };
+  vm.createContext(context);
+  vm.runInContext(scriptSource, context);
+
+  await waitUntil(
+    () => elements.sessionList.children.length === 2 && elements.sessionList.children[0].tagName === 'BUTTON',
+    'session cards',
+  );
+  elements.sessionList.children[0].click();
+  await waitUntil(() => elements.pendingArea.children.length === 1, 'session A pending card');
+  const scrollsAfterFirstPending = scrollCalls.length;
+  assert.ok(scrollsAfterFirstPending >= 1);
+  assert.deepEqual(scrollCalls.at(-1), [0, 1000]);
+
+  elements.sessionList.children[1].click();
+  await waitUntil(() => collectText(elements.messages).includes('B-msg'), 'session B detail');
+  assert.equal(elements.pendingArea.children.length, 0);
+
+  elements.sessionList.children[0].click();
+  await waitUntil(() => elements.pendingArea.children.length === 1, 'session A pending card again');
+  assert.ok(scrollCalls.length > scrollsAfterFirstPending, 'returning to session A must scroll to its pending prompt again');
+  assert.deepEqual(scrollCalls.at(-1), [0, 1000]);
+});

@@ -44,7 +44,7 @@ Environment variables:
 |---|---|---|
 | `CSB_STATE_DIR` | wrapper/daemon | Override default state directory (`~/.local/state/claude-session-bridge`). |
 | `CSB_SOCKET` | wrapper/daemon | Override daemon socket path. |
-| `CSB_WEB_ALLOWED_HOSTS` | daemon web | Comma/space-separated allowlisted external `Host` names (e.g. `csb.example.ts.net`). |
+| `CSB_WEB_ALLOWED_HOSTS` | daemon web | Comma-separated allowlisted external `Host` names (e.g. `csb.example.ts.net`). |
 | `CSB_DAEMON_AUTOSTART=0` | wrapper | Disable wrapper auto-spawn; wrapper only connects to an existing daemon. |
 | `CSB_MAX_LINE_BYTES` | wrapper/daemon | Override maximum NDJSON line size (default 32 MiB; positive integer). |
 | `CSB_LOG_MAX_BYTES` | daemon logger | Active log file size limit before rotation (default 5 MiB; positive integer; invalid values fall back to default). |
@@ -53,7 +53,7 @@ Environment variables:
 | `CSB_DIRENV_LOAD` | wrapper script | Path to direnv load script (default `~/.claude/direnv-load.sh`). |
 | `CSB_NODE` | wrapper script | Node executable used to launch the bridge. |
 | `CSB_BRIDGE` | wrapper script | Path to `src/wrapper/bridge.mjs`. |
-| `CSB_CAPTURE_DIR`, `CSB_CAPTURE_MAX_BYTES` | spike capture proxy only | Capture directory (default `<state-dir>/captures`) and per-file cap (default 16 MiB). Experimental diagnostics only. |
+| `CSB_CAPTURE_DIR`, `CSB_CAPTURE_MAX_BYTES` | spike capture proxy only | Capture directory (default `~/.local/state/claude-session-bridge/captures`, independent of `CSB_STATE_DIR`; override with `CSB_CAPTURE_DIR`) and per-file cap (default 16 MiB). Experimental diagnostics only. |
 
 ## 3. Paths and permissions
 
@@ -65,7 +65,8 @@ Environment variables:
 - `daemon.log` — `0600`; rotated files `daemon.log.1` .. `daemon.log.3` — `0600`.
   Rotation defaults: active file max **5 MiB**, keep **3** rotated files (oldest dropped).
   The logger tightens an existing loose log file to `0600` on first write.
-- Captures (experimental spike tooling only): `<state-dir>/captures` directory `0700`,
+- Captures (experimental spike tooling only): `~/.local/state/claude-session-bridge/captures`
+  directory `0700` (fixed default; does not follow `CSB_STATE_DIR`; `CSB_CAPTURE_DIR` overrides),
   capture files `0600`, per-file cap `CSB_CAPTURE_MAX_BYTES` default 16 MiB with one
   final `capture_truncated` record. Captures are optional diagnostics; **delete them
   after sanitization**.
@@ -84,8 +85,8 @@ After=network.target
 
 [Service]
 Type=simple
-# Use the absolute node path, e.g. the nvm Node 24 binary:
-ExecStart=%h/.nvm/versions/node/v24.14.0/bin/node %h/jerome/claude-session-bridge/src/daemon/main.mjs --socket %h/.local/state/claude-session-bridge/daemon.sock --web-bind 127.0.0.1 --web-port 3888
+# Use the absolute node path, e.g. the nvm Node 24 binary, and adjust the repo checkout path:
+ExecStart=%h/.nvm/versions/node/v24.14.0/bin/node %h/claude-session-bridge/src/daemon/main.mjs --socket %h/.local/state/claude-session-bridge/daemon.sock --web-bind 127.0.0.1 --web-port 3888
 # Alternative: ExecStart=/usr/bin/env node ... with Environment=PATH=%h/.nvm/versions/node/v24.14.0/bin:/usr/local/bin:/usr/bin:/bin
 Restart=on-failure
 TimeoutStopSec=10
@@ -189,8 +190,9 @@ redacted before writing; rotated files keep the same redaction and `0600` permis
 
 1. Service status: `systemctl --user status claude-session-bridge.service` (or check the
    lock PID in `daemon.sock.lock`).
-2. Startup log: look for `daemon_start node=... protocol=2 socket=... web=... log_max_bytes=... log_keep_files=...`
-   followed by `daemon_listening socket=... pid=...`; web failures log `web_start_failed`.
+2. Startup log: look for `daemon_listening socket=... pid=...` followed by
+   `daemon_start node=... protocol=2 socket=... web=... log_max_bytes=... log_keep_files=...`;
+   web failures log `web_start_failed`.
 3. Stop/worker diagnostics: `daemon_stopping`, `signal=...`,
    `worker_stop_requested session=... signal=SIGTERM`,
    `worker_force_kill session=... signal=SIGKILL`, `worker_exit`, `daemon_stopped`.

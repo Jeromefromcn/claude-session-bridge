@@ -2,7 +2,7 @@
 
 - Date: 2026-12-29
 - Branch: `spec5-hardening`
-- Node: `v20.20.2`
+- Node: automated suites on `v20.20.2`; manual click-through daemon `v24.14.0`
 - Environment: local headless Linux host; tests use temp state dirs and fake workers;
   live default state dir at `~/.local/state/claude-session-bridge`; VS Code extension /
   CLI baseline `2.1.358`; local Anthropic-compatible router at `http://127.0.0.1:3456`.
@@ -15,8 +15,8 @@
 
 | Command | Result | Notes |
 |---|---|---|
-| `node --test test/*.test.mjs` | **PASS** — 128 tests, 128 pass, 0 fail (exit 0) | Formal suite, including new `test/log.test.mjs`, extended `test/daemon-bridge.test.mjs` (replayed-question answer handling), `test/web-ui-static.test.mjs`, `test/web-ui-behavior.test.mjs`. |
-| `npm test` | **PASS** — 136 tests, 136 pass, 0 fail (exit 0) | Formal suite plus `spike/test/*.test.mjs` (8), including new capture cap/permission tests. |
+| `node --test test/*.test.mjs` | **PASS** — 132 tests, 132 pass, 0 fail (exit 0) | Formal suite, including `test/log.test.mjs`, extended `test/daemon-bridge.test.mjs` (replayed-question answer handling, fresh autostart state dir, force-kill log), `test/web-ui-static.test.mjs`, `test/web-ui-behavior.test.mjs` (session-switch reset). |
+| `npm test` | **PASS** — 140 tests, 140 pass, 0 fail (exit 0) | Formal suite plus `spike/test/*.test.mjs` (8), including new capture cap/permission tests. |
 
 ### Covered automated scenarios
 
@@ -25,14 +25,16 @@
   injected small limits (`.1`..`.keepFiles`, oldest dropped, each file ≤ max bytes);
   parent dir `0700`, active/rotated files `0600`; redaction preserved across rotated
   files; oversized line written once then rotated on next line; existing loose log file
-  tightened to `0600`; unwritable target falls back to redacted stderr without throwing;
-  timestamp/redaction format retained.
+  tightened to `0600`; externally removed log file recreated on the next line; recovery
+  after a rotation create failure; no throw when stderr write fails; unwritable target
+  falls back to redacted stderr without throwing; timestamp/redaction format retained.
 - **Daemon lifecycle diagnostics/restart** (`test/daemon-bridge.test.mjs`): wrapper
   auto-spawn passes `--log <state-dir>/daemon.log` with `stdio: 'ignore'`; autostarted
-  log is `0600` with single `daemon_listening` and `daemon_start node=... protocol=2
-  socket=... log_max_bytes=... log_keep_files=...`; graceful stop logs
-  `worker_stop_requested session=... signal=SIGTERM`, force-kill fallback, and
-  `daemon_stopped`; pre-existing loose state dir (`0775`) normalized to `0700` on
+  log is `0600` and fresh state dir is `0700` with single `daemon_listening` and
+  `daemon_start node=... protocol=2 socket=... log_max_bytes=... log_keep_files=...`;
+  graceful stop logs `worker_stop_requested session=... signal=SIGTERM`,
+  `worker_force_kill session=... signal=SIGKILL`, and `daemon_stopped`; pre-existing
+  loose state dir (`0775`) normalized to `0700` on
   startup; new daemon after restart has an empty session list while `--resume` creates
   a hidden session (`bgsVisible: false`); stale lock/socket recovery still works.
 - **Capture cap/permissions/redaction** (`spike/test/logging-proxy.test.mjs`): capture
@@ -43,7 +45,8 @@
 - **Web UI pending prompt placement** (`test/web-ui-static.test.mjs`,
   `test/web-ui-behavior.test.mjs`): `messages` precedes `pendingArea` precedes
   `composer` in HTML; new pending prompt scrolls to the bottom once and repeated
-  same-pending polls do not re-scroll; session-switch reset of seen prompt ids.
+  same-pending polls do not re-scroll; switching sessions resets seen prompt ids so
+  returning to a session with a pending prompt scrolls to it again.
 - **Prompt replay fixes** (`test/daemon-bridge.test.mjs`): answering/resolving a
   prompt broadcasts `control_cancel_request` to all clients (including the answering
   client); replayed extension AskUserQuestion answer text (`Answering your earlier

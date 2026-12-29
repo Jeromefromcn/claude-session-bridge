@@ -1470,7 +1470,8 @@ test('stale socket and lock are recovered after SIGKILL', async (t) => {
 });
 
 test('concurrent wrapper autostart yields one daemon that outlives clients', async (t) => {
-  const stateDir = makeTempDir();
+  const root = makeTempDir();
+  const stateDir = path.join(root, 'state');
   const socketPath = path.join(stateDir, 'daemon.sock');
   const stateFile = path.join(stateDir, 'state.ndjson');
   const logPath = path.join(stateDir, 'daemon.log');
@@ -1491,7 +1492,7 @@ test('concurrent wrapper autostart yields one daemon that outlives clients', asy
         try { process.kill(pid, 'SIGKILL'); } catch { /* ignore */ }
       });
     }
-    try { fs.rmSync(stateDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* ignore */ }
   });
 
   const c1 = new TestClient({ socketPath, stateFile, args: ['--setting-sources=local'], autostart: true, stateDir });
@@ -1516,6 +1517,7 @@ test('concurrent wrapper autostart yields one daemon that outlives clients', asy
   const log = readDaemonLog();
   assert.equal((log.match(/daemon_listening/g) || []).length, 1);
   assert.equal((log.match(/worker_start /g) || []).length, 2);
+  assert.equal(fs.statSync(stateDir).mode & 0o777, 0o700);
   assert.equal(fs.statSync(logPath).mode & 0o777, 0o600);
   assert.match(log, /daemon_start node=v\d+\.\d+\.\d+ protocol=2 socket=/);
   assert.match(log, /log_max_bytes=\d+ log_keep_files=\d+/);
@@ -2041,6 +2043,7 @@ test('daemon stop force-kills a SIGTERM-ignoring worker and flushes logs', async
   assert.match(log, /daemon_start node=v\d+\.\d+\.\d+ protocol=2 socket=/);
   assert.match(log, /log_max_bytes=\d+ log_keep_files=\d+/);
   assert.match(log, /worker_stop_requested session=\S+ signal=SIGTERM/);
+  assert.match(log, /worker_force_kill session=\S+ signal=SIGKILL/);
   assert.match(log, /daemon_stopped/);
 });
 

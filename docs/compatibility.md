@@ -34,6 +34,12 @@ The bridge relies on these extension/CLI behaviors (validated against the baseli
   `--session-id`.
 - Transcripts live at `~/.claude/projects/<encoded-cwd>/<session-id>.jsonl`; no custom
   `CLAUDE_CONFIG_DIR` is set.
+- After a reload/reopen while an `AskUserQuestion` is pending, the extension webview may
+  reconstruct a local replayed question card from the transcript and send its answer as
+  user text (`Answering your earlier question "<question>": <answer>` or
+  `Answering your earlier questions: - "<question>": <answer> ...`). The daemon
+  recognizes this exact text when a matching pending `AskUserQuestion` exists, converts
+  it to a canonical `control_response`, and ignores late duplicates after resolution.
 
 ## Upgrade and compatibility process
 
@@ -43,7 +49,8 @@ When updating the extension, CLI, or Node.js:
 2. Run the full test suite: `node --test test/*.test.mjs` (formal) and `npm test`
    (formal + spike/capture tests).
 3. Run the real-extension click-through checklist in
-   [`docs/deployment.md`](deployment.md) and [`spike/handoff.md`](../spike/handoff.md).
+   [`spike/handoff.md`](../spike/handoff.md) and
+   [`docs/verification/spec5-acceptance.md`](verification/spec5-acceptance.md).
 4. Inspect the daemon log for `bgs_command_inject_skipped`, protocol errors, or
    unexpected/unknown control requests.
 5. If the protocol shape or behavior changed, re-capture with the spike capture
@@ -60,6 +67,8 @@ Re-capture protocol evidence when any of these occur:
 - `/bgs` injection is skipped or fails.
 - Reattach/resume fails, or `session_held_by_background` appears.
 - New unknown control requests are observed.
+- The extension changes its replayed `AskUserQuestion` card or answer-text format
+  (re-verify single-submit reload prompt clearing).
 - Unexpected telemetry or auth traffic is observed.
 
 ## Offline / no-Anthropic-services check
