@@ -261,7 +261,9 @@
       throw Object.assign(new Error('Unauthorized token'), { unauthorized: true });
     }
     if (!response.ok) {
-      throw new Error((data && data.error) || ('Request failed: ' + response.status));
+      const error = new Error((data && data.error) || ('Request failed: ' + response.status));
+      error.status = response.status;
+      throw error;
     }
     return data;
   }
@@ -601,6 +603,11 @@
     } catch (err) {
       if (err.unauthorized) {
         renderLogin();
+      } else if (err.status === 404) {
+        state.selectedId = null;
+        state.detail = null;
+        state.lastDetailSignature = '';
+        await refreshSessions();
       } else {
         setStatus(false);
         showBanner(err.message, true);
