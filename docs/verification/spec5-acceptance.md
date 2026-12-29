@@ -81,7 +81,7 @@
 | No raw captures | **PASS** | `~/.local/state/claude-session-bridge/captures` absent. |
 | Repo secret-pattern scan | **PASS** | `git grep` for `sk-ant-*`, raw `ANTHROPIC_AUTH_TOKEN=<value>`, and long `Bearer <token>` found only the existing redaction-test literal in `docs/superpowers/plans/2026-12-29-mobile-web-ui.md` (`ANTHROPIC_AUTH_TOKEN=secretvalue` example); no real credentials. |
 | Daemon log secret scan | **PASS** | No raw secret patterns in `~/.local/state/claude-session-bridge/daemon.log` (0 matches). |
-| State remnant inspection | **PASS** | State dir mode `700`; `daemon.log` `600`; verification daemon stopped cleanly (socket/lock removed; log ends with `daemon_stopped`); obsolete `web-token` removed; temp `/tmp/csb-perm-test.txt` removed; `bgs-probe/` has no active `proxy.mjs` processes now — directory left for user-confirmed removal. No other remnants. |
+| State remnant inspection | **PASS** | State dir mode `700`; `daemon.log` `600`; verification daemon stopped cleanly (socket/lock removed; log ends with `daemon_stopped`); obsolete `web-token` removed; temp `/tmp/csb-perm-test.txt` removed; `bgs-probe/` removed after user confirmation. State dir now contains only `daemon.log`. No other remnants. |
 
 ## Local-router / no-Anthropic-services check
 
@@ -108,9 +108,8 @@
 - Stopped the verification daemon cleanly after the click-through (socket/lock removed;
   log ends with `daemon_stopped`).
 - Removed temp probe file `/tmp/csb-perm-test.txt`.
-- `~/.local/state/claude-session-bridge/bgs-probe/` now has no active `proxy.mjs`
-  processes; the directory was left in place for user-confirmed removal. No processes
-  were killed.
+- Removed `~/.local/state/claude-session-bridge/bgs-probe/` after confirming no active
+  `proxy.mjs` processes and with user confirmation. No processes were killed.
 - No other temporary files, raw captures, or temporary machine-settings edits remain.
 
 ## Manual real-extension click-through (Task 8)

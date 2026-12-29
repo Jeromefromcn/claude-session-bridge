@@ -19,7 +19,7 @@
   - Capture proxy size cap (`CSB_CAPTURE_MAX_BYTES`, one final `capture_truncated` marker).
   - Web UI pending prompt area moved immediately above the composer with scroll-on-new behavior.
   - Formal docs: [`docs/deployment.md`](../docs/deployment.md) (docs-only deployment/operations, systemd/nginx reference snippets for `docker-gitops`), [`docs/compatibility.md`](../docs/compatibility.md), and [`docs/verification/spec5-acceptance.md`](../docs/verification/spec5-acceptance.md) (automated + manual real-extension click-through recorded 2026-12-29, including two prompt-replay fixes found during manual testing).
-  - Cleanup: obsolete `web-token` removed; state dir normalized to `0700`; machine settings symlink restored to dotfiles; verification daemon stopped; `bgs-probe/` has no active proxy processes now (directory left for user-confirmed removal).
+  - Cleanup: obsolete `web-token` removed; state dir normalized to `0700`; machine settings symlink restored to dotfiles; verification daemon stopped; `bgs-probe/` removed after user confirmation (state dir now contains only `daemon.log`).
 
 ## Commands
 
@@ -69,8 +69,7 @@ Completed 2026-12-29 with the user at the VS Code UI; full results and the two p
 ## Suggested next steps
 
 1. Copy the systemd user unit and nginx reference snippets from `docs/deployment.md` into `docker-gitops` (actual ops assets live there, not in this repo), set `CSB_WEB_ALLOWED_HOSTS` and `CSB_DAEMON_AUTOSTART=0` appropriately, and keep the daemon loopback-only.
-2. Remove `~/.local/state/claude-session-bridge/bgs-probe/` once confirmed no extension-host sessions need it (no active `proxy.mjs` processes remain).
-3. Follow the upgrade/re-capture process in `docs/compatibility.md` when updating the extension/CLI/Node.
+2. Follow the upgrade/re-capture process in `docs/compatibility.md` when updating the extension/CLI/Node.
 
 ## Safety rules
 
