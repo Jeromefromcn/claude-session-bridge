@@ -23,9 +23,17 @@
 
 ## GitHub Actions run status
 
-**Pending push.** The change is uncommitted in the working tree, so the workflow has
-not run on GitHub yet. After the change is committed and pushed, confirm the `CI`
-workflow (jobs `test` on Node 20/24 and `shellcheck`).
+- First run (`52546174442`, push `7e8f000`): `shellcheck` passed; `test (20)` and
+  `test (24)` each failed 3 tests — `dead session without provider id refuses revive`,
+  `oversized lines close client connection and terminate worker safely`, and
+  `revive detaches lingering clients from a dead worker session` — with
+  `env: 'node': No such file or directory`. Root cause: those raw-protocol tests attach
+  the fake worker with an env payload of only `FAKE_STATE_FILE`, so on the GitHub
+  runner the `#!/usr/bin/env node` shebang could not resolve `node` (installed outside
+  `/usr/bin`). Fixed by adding `PATH: process.env.PATH` to raw attach payloads in
+  `test/daemon-bridge.test.mjs` (commit `d41c368`); local `npm test` 140/140 passed.
+- Rerun (`52546671358`, push `d41c368`): **PASS** — `test (20)`, `test (24)`, and
+  `shellcheck` all green.
 
 ## Notes
 
@@ -38,5 +46,8 @@ workflow (jobs `test` on Node 20/24 and `shellcheck`).
   both jobs set `timeout-minutes: 15`.
 - `docs/roadmap.md` status (`draft` → `completed`) is a separate earlier user-requested
   edit already present in the working tree, not part of this change's file list.
+- CI follow-up: `test/daemon-bridge.test.mjs` raw attach payloads now include
+  `PATH: process.env.PATH` so the fake worker's `env node` shebang works on GitHub
+  runners; no production code changed.
 - GitHub repository description already matches project scope; only topics were set.
 - No release, tag, npm publish, install script, or deployment changes were made.

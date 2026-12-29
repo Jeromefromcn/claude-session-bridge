@@ -91,8 +91,11 @@ to a small descriptive set, e.g. `claude-code`, `vscode-extension`,
 - Touches only: `.github/workflows/ci.yml`, `.github/dependabot.yml`, `SECURITY.md`,
   `README.md`, `CHANGELOG.md`, `docs/verification/open-source-completion.md`, this
   design doc, and its plan.
-- Does not touch: `src/`, `bin/`, `web/`, `test/`, `spike/`,
-  `docs/requirements.md`, `docs/roadmap.md`, spawning/install flow.
+- Does not touch production code under `src/`, `bin/`, `web/`, or archived `spike/`;
+  nor `docs/requirements.md`, `docs/roadmap.md`, or spawning/install flow. The only
+  `test/` change is adding `PATH: process.env.PATH` to raw attach payloads in
+  `test/daemon-bridge.test.mjs` after the first CI run surfaced a runner PATH
+  portability failure.
 
 ## 6. Test / verification plan
 
