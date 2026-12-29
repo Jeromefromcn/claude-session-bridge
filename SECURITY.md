@@ -20,14 +20,18 @@ acknowledge reports within 5 business days.
 ## Scope
 
 This project runs a local daemon that owns Claude Code session processes and serves a
-token-protected web UI/API. Relevant reports include (but aren't limited to):
+loopback-only web UI/API with no daemon-side token. Relevant reports include (but
+aren't limited to):
 
-- web API token handling and state-directory permissions
-  (`~/.local/state/claude-session-bridge/`, token file mode `0600`);
-- Unix socket access and permissions;
-- wrapper environment and token handling (tokens must not be logged);
+- web API authorization model: loopback-only binding by default, reverse-proxy TLS +
+  authentication for remote access, and Host/Origin/JSON-content-type CSRF guards
+  (`CSB_WEB_ALLOWED_HOSTS`);
+- state-directory permissions (`~/.local/state/claude-session-bridge/`, mode `0700`)
+  and Unix socket/lock/log permissions (`0600`);
+- wrapper environment and token handling (router credentials from direnv must not be
+  logged);
 - log/capture redaction and secret hygiene;
 - secrets committed to the repository;
-- bypasses of the localhost/Tailscale-only binding expectation.
+- bypasses of the loopback-only or reverse-proxy authentication expectations.
 
 The project has no third-party runtime dependencies.

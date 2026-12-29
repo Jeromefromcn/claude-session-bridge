@@ -1,5 +1,6 @@
 # claude-session-bridge
 
+[![CI](https://github.com/Jeromefromcn/claude-session-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/Jeromefromcn/claude-session-bridge/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Keep the official Claude Code VS Code extension as the desktop UI while a local daemon owns the actual session, so the session survives disconnects and a minimal mobile web UI can view messages and answer prompts.

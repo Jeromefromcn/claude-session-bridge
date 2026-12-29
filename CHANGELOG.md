@@ -34,6 +34,9 @@ All notable changes to this project are documented here. Format follows
   acceptance record.
 - Open-source repository documentation and metadata: MIT license, contributing and
   security guides, changelog, and GitHub issue/PR templates.
+- Open-source repository completion: GitHub Actions CI (tests on Node 20/24, shellcheck),
+  Dependabot for GitHub Actions, GitHub repository topics, and `SECURITY.md` aligned
+  with the token-free loopback web model.
 
 ### Fixed
 - Answered prompts broadcast `control_cancel_request` to all clients, including the
