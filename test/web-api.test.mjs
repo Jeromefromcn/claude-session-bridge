@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -195,6 +196,55 @@ async function initializeClient(client, requestId) {
   assert.equal(response.response.subtype, 'success');
 }
 
+async function sendBgs(client, text) {
+  const start = client.frames.length;
+  client.send(userFrame(text));
+  await waitFor(
+    () => client.frames.slice(start).some((frame) => frame.type === 'result' && frame.local_command === 'bgs'),
+    5000,
+    `bgs feedback ${text}`,
+  );
+  return client.frames.slice(start).find((frame) => frame.type === 'result' && frame.local_command === 'bgs');
+}
+
+async function enableBgs(client) {
+  return sendBgs(client, '/bgs on');
+}
+
+function protocolRequest(socketPath, message, predicate, label = 'protocol response') {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(socketPath);
+    let buffer = '';
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(new Error(`timeout waiting for ${label}`));
+    }, 5000);
+    socket.setEncoding('utf8');
+    socket.on('connect', () => socket.write(`${JSON.stringify(message)}\n`));
+    socket.on('data', (chunk) => {
+      buffer += chunk;
+      let index;
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, index);
+        buffer = buffer.slice(index + 1);
+        if (!line.trim()) continue;
+        let parsed;
+        try { parsed = JSON.parse(line); } catch { continue; }
+        if (predicate(parsed)) {
+          clearTimeout(timer);
+          socket.end();
+          resolve(parsed);
+          return;
+        }
+      }
+    });
+    socket.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+}
+
 test('web UI is served and API requires the bearer token', async (t) => {
   const daemon = await startDaemonWithWeb(t);
   const page = await fetch(`${daemon.webUrl}/`);
@@ -218,6 +268,7 @@ test('mobile message is delivered to the session and visible to an attached exte
   const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
   t.after(() => client.kill());
   await initializeClient(client, 'init-1');
+  await enableBgs(client);
 
   const sessions = await apiFetch(daemon.webUrl, '/api/sessions');
   assert.equal(sessions.status, 200);
@@ -262,6 +313,7 @@ test('mobile permission decision resolves the prompt and unblocks the turn', asy
   const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
   t.after(() => client.kill());
   await initializeClient(client, 'init-1');
+  await enableBgs(client);
   client.send(userFrame('perm please'));
 
   const request = await client.waitFor(
@@ -323,6 +375,7 @@ test('mobile answers AskUserQuestion with structured answers', async (t) => {
   const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
   t.after(() => client.kill());
   await initializeClient(client, 'init-1');
+  await enableBgs(client);
   client.send(userFrame('question please'));
 
   const request = await client.waitFor(
@@ -358,6 +411,7 @@ test('web pending API exposes only answerable prompts in canonical shape', async
   const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
   t.after(() => client.kill());
   await initializeClient(client, 'init-1');
+  await enableBgs(client);
 
   client.send(userFrame('perm please'));
   const permission = await client.waitFor(
@@ -410,6 +464,7 @@ test('web respond validation and conflict mapping', async (t) => {
   const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
   t.after(() => client.kill());
   await initializeClient(client, 'init-1');
+  await enableBgs(client);
 
   client.send(userFrame('perm please'));
   const permission = await client.waitFor(
@@ -481,6 +536,7 @@ test('web respond returns 409 after a prompt is canceled', async (t) => {
   const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
   t.after(() => client.kill());
   await initializeClient(client, 'init-1');
+  await enableBgs(client);
 
   client.send(userFrame('cancelreq please'));
   const request = await client.waitFor(
@@ -502,4 +558,152 @@ test('web respond returns 409 after a prompt is canceled', async (t) => {
 
   client.endInput();
   await client.exitPromise;
+});
+
+test('hidden sessions are omitted and all direct web routes return 404', async (t) => {
+  const daemon = await startDaemonWithWeb(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => client.kill());
+  await initializeClient(client, 'init-1');
+
+  const list = await protocolRequest(
+    daemon.socketPath,
+    { type: 'list_sessions', request_id: 'ls-hidden' },
+    (message) => message.type === 'session_list' && message.request_id === 'ls-hidden',
+    'session_list',
+  );
+  assert.equal(list.sessions.length, 1);
+  assert.equal(list.sessions[0].bgsVisible, false);
+  const sessionId = list.sessions[0].id;
+
+  const sessions = await apiFetch(daemon.webUrl, '/api/sessions');
+  assert.equal(sessions.status, 200);
+  assert.deepEqual(sessions.data.sessions, []);
+
+  const detail = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}`);
+  assert.equal(detail.status, 404);
+  assert.deepEqual(detail.data, { error: 'session not found' });
+
+  const posted = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/messages`, {
+    method: 'POST',
+    body: { text: 'hidden' },
+  });
+  assert.equal(posted.status, 404);
+  assert.deepEqual(posted.data, { error: 'session not found' });
+
+  const responded = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/respond`, {
+    method: 'POST',
+    body: { request_id: 'x', decision: 'allow' },
+  });
+  assert.equal(responded.status, 404);
+  assert.deepEqual(responded.data, { error: 'session not found' });
+  await delay(80);
+  assert.equal(readState(stateFile).filter((item) => item.event === 'user_message' && item.text === 'hidden').length, 0);
+
+  client.send(userFrame('perm please'));
+  const request = await client.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'can_use_tool' && frame.request?.tool_name === 'Write',
+    5000,
+    'hidden permission request',
+  );
+  const hiddenDetail = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}`);
+  assert.equal(hiddenDetail.status, 404);
+  const pendingHidden = await protocolRequest(
+    daemon.socketPath,
+    { type: 'list_pending', request_id: 'lp-hidden', sessionId },
+    (message) => message.type === 'pending_list' && message.request_id === 'lp-hidden',
+    'pending_list hidden',
+  );
+  assert.equal(pendingHidden.pending.length, 1);
+  assert.equal(pendingHidden.pending[0].request_id, request.request_id);
+
+  await enableBgs(client);
+  const visibleSessions = await apiFetch(daemon.webUrl, '/api/sessions');
+  assert.equal(visibleSessions.status, 200);
+  assert.equal(visibleSessions.data.sessions.length, 1);
+  assert.equal(visibleSessions.data.sessions[0].id, sessionId);
+  assert.equal(visibleSessions.data.sessions[0].bgsVisible, true);
+  const visibleDetail = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}`);
+  assert.equal(visibleDetail.status, 200);
+  assert.equal(visibleDetail.data.pending.length, 1);
+  assert.equal(visibleDetail.data.pending[0].request_id, request.request_id);
+  const historyTexts = visibleDetail.data.history.messages.map((message) => String(message.text ?? ''));
+  assert.equal(historyTexts.some((text) => text.includes('bgs:') || text.includes('/bgs')), false);
+
+  await sendBgs(client, '/bgs off');
+  const hiddenAgain = await apiFetch(daemon.webUrl, '/api/sessions');
+  assert.equal(hiddenAgain.status, 200);
+  assert.deepEqual(hiddenAgain.data.sessions, []);
+  const detailAgain = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}`);
+  assert.equal(detailAgain.status, 404);
+  const pendingHiddenAgain = await protocolRequest(
+    daemon.socketPath,
+    { type: 'list_pending', request_id: 'lp-hidden-2', sessionId },
+    (message) => message.type === 'pending_list' && message.request_id === 'lp-hidden-2',
+    'pending_list hidden again',
+  );
+  assert.equal(pendingHiddenAgain.pending.length, 1);
+
+  await sendBgs(client, '/bgs on');
+  const detailReenabled = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}`);
+  assert.equal(detailReenabled.status, 200);
+  assert.equal(detailReenabled.data.pending.length, 1);
+  assert.equal(detailReenabled.data.pending[0].request_id, request.request_id);
+  const answered = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/respond`, {
+    method: 'POST',
+    body: { request_id: request.request_id, decision: 'allow' },
+  });
+  assert.equal(answered.status, 200);
+  await client.waitFor((frame) => frame.type === 'result' && frame.result === 'perm:allow', 5000, 'perm allow result');
+  const after = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}`);
+  assert.equal(after.status, 200);
+  assert.equal(after.data.pending.length, 0);
+});
+
+test('web-origin message text resembling /bgs is forwarded as a normal message', async (t) => {
+  const daemon = await startDaemonWithWeb(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => client.kill());
+  await initializeClient(client, 'init-1');
+  await enableBgs(client);
+
+  const sessions = await apiFetch(daemon.webUrl, '/api/sessions');
+  assert.equal(sessions.status, 200);
+  const sessionId = sessions.data.sessions[0].id;
+  const start = client.frames.length;
+  const bgsResultsBefore = client.frames.filter((frame) => frame.type === 'result' && frame.local_command === 'bgs').length;
+
+  const posted = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/messages`, {
+    method: 'POST',
+    body: { text: '/bgs off' },
+  });
+  assert.equal(posted.status, 202);
+  await waitFor(
+    () => readState(stateFile).some((item) => item.event === 'user_message' && item.text === '/bgs off'),
+    5000,
+    'worker received web /bgs text',
+  );
+  await client.waitFor(
+    (frame) => frame.type === 'result' && frame.result === 'echo:/bgs off',
+    5000,
+    'worker echo result',
+  );
+  assert.equal(
+    client.frames.filter((frame) => frame.type === 'result' && frame.local_command === 'bgs').length,
+    bgsResultsBefore,
+  );
+  assert.equal(
+    client.frames.slice(start).some((frame) => frame.type === 'command_lifecycle'
+      || frame.local_command === 'bgs'
+      || frame.local_command_run?.command === 'bgs'),
+    false,
+  );
+  const afterList = await apiFetch(daemon.webUrl, '/api/sessions');
+  assert.equal(afterList.status, 200);
+  assert.equal(afterList.data.sessions.length, 1);
+  assert.equal(afterList.data.sessions[0].bgsVisible, true);
+  const detail = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}`);
+  assert.equal(detail.status, 200);
 });

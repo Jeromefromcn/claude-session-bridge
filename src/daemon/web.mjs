@@ -63,6 +63,7 @@ function sessionSummary(session) {
     updatedAt: new Date(session.updatedAt || session.createdAt).toISOString(),
     pendingCount: session.listActivePending().length,
     title: getSessionTitle(session),
+    bgsVisible: session.bgsVisible === true,
   };
 }
 
@@ -142,6 +143,7 @@ export class WebServer {
 
     if (req.method === 'GET' && pathname === '/api/sessions') {
       const sessions = [...this.daemon.sessions.values()]
+        .filter((session) => session.bgsVisible === true)
         .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))
         .map(sessionSummary);
       json(res, 200, { sessions });
@@ -153,7 +155,7 @@ export class WebServer {
       const sessionId = decodeURIComponent(sessionMatch[1]);
       const action = sessionMatch[2] || null;
       const session = this.daemon.sessions.get(sessionId);
-      if (!session) {
+      if (!session || session.bgsVisible !== true) {
         json(res, 404, { error: 'session not found' });
         return;
       }
