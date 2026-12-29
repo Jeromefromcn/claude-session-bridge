@@ -11,6 +11,7 @@ import {
   serializePendingPrompt,
   validateControlResponse,
 } from '../shared/prompts.mjs';
+import { injectBgsCommand, buildCommandsChangedFrame } from '../shared/bgs.mjs';
 
 const MAX_EVENTS = 10000;
 const MAX_PENDING = 2000;
@@ -274,6 +275,17 @@ export class Session {
     this.broadcast({ type: 'frame', frame: raw });
   }
 
+  scheduleCommandsChanged(commands) {
+    const timer = setTimeout(() => {
+      if (this.clients.size === 0) return;
+      this.broadcastRawFrame(JSON.stringify(buildCommandsChangedFrame({
+        commands,
+        sessionId: this.providerSessionId || '',
+      })));
+    }, 100);
+    timer.unref?.();
+  }
+
   replayActivePending(conn) {
     if (!conn.livePendingIds) conn.livePendingIds = new Set();
     for (const pending of this.pending.values()) {
@@ -349,6 +361,7 @@ export class Session {
     if (!raw.trim()) return;
     const frame = parseJsonLine(raw);
     this.recordEvent('out', raw, frame);
+    let deliverRaw = raw;
 
     if (frame) {
       const sessionId = extractProviderSessionId(frame);
@@ -357,9 +370,16 @@ export class Session {
       }
       if (frame.type === 'control_response' && typeof frame.response?.request_id === 'string') {
         const requestId = frame.response.request_id;
-        if (this.initRequestIds.delete(requestId) && frame.response.subtype === 'success') {
+        const initRequest = this.initRequestIds.delete(requestId);
+        if (initRequest && frame.response.subtype === 'success') {
           this.initialized = true;
           this.daemon.log(`session_initialized session=${this.id} pid=${this.workerPid}`);
+          const injection = injectBgsCommand(frame);
+          if (injection.reason) {
+            this.daemon.log(`bgs_command_inject_skipped session=${this.id} reason=${injection.reason}`);
+          }
+          if (injection.changed) deliverRaw = JSON.stringify(frame);
+          if (injection.commands) this.scheduleCommandsChanged(injection.commands);
         }
         const pending = this.pending.get(requestId);
         if (pending && !pending.resolved && !pending.canceled) {
@@ -396,7 +416,7 @@ export class Session {
       }
     }
 
-    this.deliverWorkerFrame(raw, frame);
+    this.deliverWorkerFrame(deliverRaw, frame);
   }
 
   writeToWorker(raw) {

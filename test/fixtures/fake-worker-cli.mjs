@@ -8,6 +8,14 @@ import fs from 'node:fs';
 
 const args = process.argv.slice(2);
 const stateFile = process.env.FAKE_STATE_FILE || '';
+let initCommands = [];
+if (process.env.FAKE_INIT_COMMANDS_JSON !== undefined) {
+  try {
+    initCommands = JSON.parse(process.env.FAKE_INIT_COMMANDS_JSON);
+  } catch {
+    initCommands = [];
+  }
+}
 
 function record(event, fields = {}) {
   if (!stateFile) return;
@@ -301,10 +309,12 @@ process.stdin.on('data', (chunk) => {
     if (frame.type === 'control_request' && frame.request?.subtype === 'initialize') {
       record('initialize', { requestId: frame.request_id });
       sendControlResponse(frame, {
-        commands: [],
-        session_state: { session_id: sessionId },
+        commands: initCommands,
+        ...(process.env.FAKE_INIT_NO_SESSION_STATE === '1' ? {} : { session_state: { session_id: sessionId } }),
         agent_sdk_version: '0.3.358',
       });
+    } else if (frame.type === 'control_request' && frame.request?.subtype === 'get_settings') {
+      sendControlResponse(frame, { commands: initCommands });
     } else if (frame.type === 'user') {
       handleUserMessage(frame);
     } else if (frame.type === 'control_response') {

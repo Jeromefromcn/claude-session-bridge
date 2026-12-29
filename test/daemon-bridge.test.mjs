@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Daemon } from '../src/daemon/daemon.mjs';
 import { Session } from '../src/daemon/session.mjs';
+import { BGS_COMMAND_DESCRIPTOR } from '../src/shared/bgs.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -2612,4 +2613,111 @@ test('duplicate and unknown control_cancel_request frames log control_cancel_ign
   assert.equal(ignored.length, 2);
   assert.ok(ignored.some((line) => line.includes('request=h1')));
   assert.ok(ignored.some((line) => line.includes('request=missing')));
+});
+
+test('initialize response injects bgs and refreshes commands_changed', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  const original = [
+    { name: 'compact', description: 'Free up context', builtin: true },
+    { name: 'bg', description: 'Background', builtin: true },
+  ];
+  const c1 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--setting-sources=local'],
+    env: { FAKE_INIT_COMMANDS_JSON: JSON.stringify(original) },
+  });
+  t.after(() => c1.kill());
+
+  const initResponse = await initializeClient(c1, 'init-1');
+  const commands = initResponse.response.response.commands;
+  assert.ok(Array.isArray(commands));
+  assert.equal(commands.length, 3);
+  assert.deepEqual(commands.slice(0, 2), original);
+  assert.deepEqual(commands[2], BGS_COMMAND_DESCRIPTOR);
+  assert.equal(commands[2].builtin, undefined);
+  const providerId = initResponse.response.response.session_state.session_id;
+
+  const isCommandsChanged = (frame) => frame.type === 'system'
+    && frame.subtype === 'commands_changed'
+    && Array.isArray(frame.commands);
+  const firstChanged = await c1.waitFor(isCommandsChanged, 5000, 'commands_changed');
+  assert.deepEqual(firstChanged.commands.slice(0, 2), original);
+  assert.deepEqual(firstChanged.commands[2], BGS_COMMAND_DESCRIPTOR);
+  assert.equal(firstChanged.commands.filter((command) => command.name === 'compact').length, 1);
+  assert.equal(firstChanged.commands.filter((command) => command.name === 'bg').length, 1);
+  assert.equal(firstChanged.commands.filter((command) => command.name === 'bgs').length, 1);
+  assert.equal(typeof firstChanged.session_id, 'string');
+  assert.equal(firstChanged.session_id, providerId || '');
+
+  const secondInit = await initializeClient(c1, 'init-2');
+  const secondCommands = secondInit.response.response.commands;
+  assert.equal(secondCommands.filter((command) => command.name === 'bgs').length, 1);
+  await waitFor(() => c1.frames.filter(isCommandsChanged).length >= 2, 5000, 'second commands_changed');
+
+  c1.send({
+    type: 'control_request',
+    request_id: 'settings-1',
+    request: { subtype: 'get_settings' },
+  });
+  const settingsResponse = await c1.waitFor(
+    (frame) => frame.type === 'control_response' && frame.response?.request_id === 'settings-1',
+    5000,
+    'get_settings response',
+  );
+  assert.deepEqual(settingsResponse.response.response.commands, original);
+  const changedCount = c1.frames.filter(isCommandsChanged).length;
+  await delay(250);
+  assert.equal(c1.frames.filter(isCommandsChanged).length, changedCount);
+  assert.equal(
+    readState(stateFile).filter((item) => item.event === 'unknown_client_frame' && item.frameType === 'control_request').length,
+    0,
+    'get_settings must be handled by the worker without unknown-frame fallback',
+  );
+});
+
+test('initialize injection tolerates existing bgs and invalid command shapes', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  const aliasCommands = [{ name: 'other', aliases: ['bgs'], description: 'worker alias' }];
+  const c1 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--setting-sources=local'],
+    env: { FAKE_INIT_COMMANDS_JSON: JSON.stringify(aliasCommands) },
+  });
+  t.after(() => c1.kill());
+  const init1 = await initializeClient(c1, 'init-1');
+  assert.deepEqual(init1.response.response.commands, aliasCommands);
+  const changed = await c1.waitFor(
+    (frame) => frame.type === 'system' && frame.subtype === 'commands_changed',
+    5000,
+    'commands_changed for alias list',
+  );
+  assert.deepEqual(changed.commands, aliasCommands);
+  assert.match(daemon.readLog(), /bgs_command_inject_skipped .*reason=present/);
+
+  const badCommands = { not: 'array' };
+  const c2 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--setting-sources=local'],
+    env: { FAKE_INIT_COMMANDS_JSON: JSON.stringify(badCommands) },
+  });
+  t.after(() => c2.kill());
+  const init2 = await initializeClient(c2, 'init-2');
+  assert.deepEqual(init2.response.response.commands, badCommands);
+  await delay(250);
+  assert.equal(
+    c2.frames.filter((frame) => frame.type === 'system' && frame.subtype === 'commands_changed').length,
+    0,
+  );
+  assert.match(daemon.readLog(), /bgs_command_inject_skipped .*reason=shape/);
 });
