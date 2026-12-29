@@ -309,3 +309,14 @@ test('getSessionHistory paginates events fallback with a meta-only transcript', 
   assert.equal(second.messages.length, 10);
   assert.equal(second.hasMore, false);
 });
+
+test('getSessionHistory keeps and truncates complete lines up to the scan budget', (t) => {
+  const home = setupHome(t);
+  const bigText = 'y'.repeat(1.5 * 1024 * 1024);
+  writeTranscript(home, '/proj/alpha', 'sess-big-line', [assistantLine(bigText)]);
+  const result = getSessionHistory(makeSession({ providerId: 'sess-big-line' }));
+  assert.equal(result.source, 'transcript');
+  assert.equal(result.messages.length, 1);
+  assert.equal(result.messages[0].text.length, 4000);
+  assert.equal(result.messages[0].truncated, true);
+});

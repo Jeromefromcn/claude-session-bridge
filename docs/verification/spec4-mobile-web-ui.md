@@ -15,15 +15,16 @@
 
 | Command | Result | Notes |
 |---|---|---|
-| `node --test test/*.test.mjs` | **PASS** — 115 tests, 115 pass, 0 fail (exit 0) | Formal suite, including new `test/redact.test.mjs`, `test/history.test.mjs`, `test/web-ui-static.test.mjs`, `test/web-ui-behavior.test.mjs` and updated `test/web-api.test.mjs`. |
-| `npm test` | **PASS** — 121 tests, 121 pass, 0 fail (exit 0) | Formal suite plus `spike/test/*.test.mjs` (6). |
+| `node --test test/*.test.mjs` | **PASS** — 117 tests, 117 pass, 0 fail (exit 0) | Formal suite, including new `test/redact.test.mjs`, `test/history.test.mjs`, `test/web-ui-static.test.mjs`, `test/web-ui-behavior.test.mjs` and updated `test/web-api.test.mjs`. |
+| `npm test` | **PASS** — 123 tests, 123 pass, 0 fail (exit 0) | Formal suite plus `spike/test/*.test.mjs` (6). |
 | Inline UI script syntax | **PASS** | Extracted `<script>` from `web/index.html` compiled with `new Function` (syntax OK). |
 
 ### Covered automated scenarios
 
 - **Redaction** (`test/redact.test.mjs`): `redactSecrets` masks `Authorization: Bearer`
   / `Bearer` values, env-style `*_TOKEN`/`*_KEY`/`*_SECRET`/`*_PASSWORD` values,
-  `sk-` keys, and URL userinfo while leaving ordinary log lines untouched; `createLogger`
+  `sk-` keys, password-only URL userinfo (`redis://:pass@host`), quoted env values, and
+  URL userinfo while leaving ordinary log lines untouched; `createLogger`
   writes timestamped, redacted lines to the log file and `close()` flushes.
 - **Token removal and guards** (`test/web-api.test.mjs`): `GET /` works without token
   markup; `GET /api/sessions` works with no auth header; no `web-token` file is
@@ -41,8 +42,9 @@
   title transcript fallback reads a bounded head slice; API `history_limit` validation
   (`0`/`201`/`abc` → 400) and `history_before` paging/400; oversized >4 MiB transcript
   lines advance strictly past the scan budget without fixed-point cursors; scan-window
-  boundary aligned on a newline does not end history early; events-fallback pagination
-  works with a meta-only transcript present and rejects source-mismatched cursors.
+  boundary aligned on a newline does not end history early; complete lines up to the
+  4 MiB scan budget are parsed and text-truncated; events-fallback pagination works
+  with a meta-only transcript present and rejects source-mismatched cursors.
 - **Pending/messaging regression** (`test/web-api.test.mjs`): permission allow/deny,
   structured `AskUserQuestion` answers, duplicate/canceled 409, canonical pending shape,
   message round-trip to attached extension client, invalid respond mapping.
@@ -53,10 +55,11 @@
   clears the previous session's message/pending DOM and composer draft before the new
   detail response resolves.
 - **Response and dead-worker checks** (`test/web-api.test.mjs`): HTML response sets
-  strict CSP plus `no-store`/`nosniff`/`no-referrer`; killing the worker makes
-  `POST .../messages` return `409 {"error":"session worker is not running"}`; a 5000-char
-  transcript message is truncated to 4000 with `truncated:true` through the HTTP detail
-  route.
+  strict CSP plus `no-store`/`nosniff`/`no-referrer`; malformed `Host` returns 403 and
+  malformed session-id percent-encoding returns 404 (no 500); empty `history_before=`
+  returns 400 invalid cursor; killing the worker makes `POST .../messages` return
+  `409 {"error":"session worker is not running"}`; a 5000-char transcript message is
+  truncated to 4000 with `truncated:true` through the HTTP detail route.
 
 ## Manual verification (loopback API with fake worker)
 

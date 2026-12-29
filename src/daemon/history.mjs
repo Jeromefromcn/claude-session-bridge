@@ -10,7 +10,7 @@ const MAX_TOOLS = 10;
 const TOOL_PREVIEW_CHARS = 160;
 const TITLE_HEAD_BYTES = 256 * 1024;
 const SCAN_BUDGET_BYTES = 4 * 1024 * 1024;
-const MAX_LINE_BYTES = 1024 * 1024;
+const MAX_LINE_BYTES = SCAN_BUDGET_BYTES;
 
 function truncate(value, max = 200) {
   const text = String(value ?? '');

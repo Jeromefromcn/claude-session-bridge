@@ -12,6 +12,9 @@ test('redactSecrets masks bearer tokens, env secrets, sk- keys, and URL userinfo
   assert.equal(redactSecrets('ANTHROPIC_AUTH_TOKEN=secretvalue'), 'ANTHROPIC_AUTH_TOKEN=[REDACTED]');
   assert.equal(redactSecrets('sk-abcdefgh12345678'), '[REDACTED]');
   assert.equal(redactSecrets('http://user:pass@example.com/x'), 'http://user:[REDACTED]@example.com/x');
+  assert.equal(redactSecrets('redis://:pass@example.com/0'), 'redis://:[REDACTED]@example.com/0');
+  assert.equal(redactSecrets('API_KEY="secret"'), 'API_KEY=[REDACTED]');
+  assert.equal(redactSecrets("DB_PASSWORD='hunter2'"), 'DB_PASSWORD=[REDACTED]');
   assert.equal(redactSecrets('worker_start session=s1 pid=123'), 'worker_start session=s1 pid=123');
 });
 

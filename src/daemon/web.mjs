@@ -132,7 +132,13 @@ export class WebServer {
   }
 
   async handle(req, res) {
-    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    let url;
+    try {
+      url = new URL(req.url || '/', 'http://localhost');
+    } catch {
+      json(res, 400, { error: 'bad request' });
+      return;
+    }
     const pathname = url.pathname;
 
     if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
@@ -188,7 +194,13 @@ export class WebServer {
 
     const sessionMatch = pathname.match(/^\/api\/sessions\/([^/]+)(?:\/(messages|respond))?$/);
     if (sessionMatch) {
-      const sessionId = decodeURIComponent(sessionMatch[1]);
+      let sessionId;
+      try {
+        sessionId = decodeURIComponent(sessionMatch[1]);
+      } catch {
+        json(res, 404, { error: 'session not found' });
+        return;
+      }
       const action = sessionMatch[2] || null;
       const session = this.daemon.sessions.get(sessionId);
       if (!session || session.bgsVisible !== true) {
@@ -210,8 +222,9 @@ export class WebServer {
             return;
           }
         }
-        const beforeParam = url.searchParams.get('history_before');
-        const before = beforeParam ? beforeParam : null;
+        const before = url.searchParams.has('history_before')
+          ? url.searchParams.get('history_before')
+          : null;
         let history;
         try {
           history = getSessionHistory(session, { limit, before });

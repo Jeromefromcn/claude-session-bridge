@@ -30,4 +30,6 @@ What you expected to happen instead.
 If possible, include the relevant (secret-redacted) lines from
 `~/.local/state/claude-session-bridge/daemon.log`.
 
-Never paste tokens, secrets, or the web token (`~/.local/state/claude-session-bridge/web-token`).
+Never paste tokens, secrets, or environment credentials. The old
+`~/.local/state/claude-session-bridge/web-token` file is obsolete; the daemon no
+longer reads or generates it.

@@ -836,6 +836,26 @@ test('history API paginates, bounds, and validates query parameters', async (t) 
   const badCursor = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}?history_before=bogus`);
   assert.equal(badCursor.status, 400);
   assert.deepEqual(badCursor.data, { error: 'invalid history cursor' });
+
+  const emptyCursor = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}?history_before=`);
+  assert.equal(emptyCursor.status, 400);
+  assert.deepEqual(emptyCursor.data, { error: 'invalid history cursor' });
+});
+
+test('malformed Host and session id encodings are rejected cleanly', async (t) => {
+  const daemon = await startDaemonWithWeb(t);
+  const badHost = await rawRequest(daemon.webUrl, {
+    pathname: '/api/sessions',
+    headers: { Host: 'bad host' },
+  });
+  assert.equal(badHost.status, 403);
+  assert.deepEqual(badHost.data, { error: 'forbidden host' });
+
+  const badEncoding = await rawRequest(daemon.webUrl, {
+    pathname: '/api/sessions/%E0%A4%A',
+  });
+  assert.equal(badEncoding.status, 404);
+  assert.deepEqual(badEncoding.data, { error: 'session not found' });
 });
 
 test('web UI response sets strict CSP and security headers', async (t) => {
