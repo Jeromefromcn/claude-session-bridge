@@ -28,6 +28,12 @@ Formal documents live under [`docs/`](../docs/):
 
 Run spike/capture tests with `npm run test:spike` (or `npm test` for both suites).
 
+## Retention decision
+
+The retention decision is Option A (2026-12-29): `spike/` stays in the repository as
+experimental/archived Phase 0 evidence and capture tooling; no move, tag, or deletion.
+Formal documents remain under `docs/`.
+
 ## Prototype still under formal paths
 
 The bridge prototype is an existing asset for Spec 1–4, so it remains in place:

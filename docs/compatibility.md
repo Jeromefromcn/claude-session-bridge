@@ -1,0 +1,86 @@
+# Version Support and Compatibility
+
+Status: formal compatibility contract for Spec 5 (2026-12-29).
+
+## Baseline and support range
+
+- **Node.js:** `>=20` (verified on `20.20.2` and `24.14.0` at the time of writing).
+- **Official Claude Code VS Code extension and CLI:** baseline **`2.1.358`**
+  (capture evidence in
+  [`spike/spike-capture-evidence.md`](../spike/spike-capture-evidence.md) and
+  [`spike/spike-capture-protocol.md`](../spike/spike-capture-protocol.md)).
+- **Bridge internal protocol:** `PROTOCOL_VERSION = 2` between wrapper and daemon
+  (`src/shared/protocol.mjs`).
+- Other `2.1.x` extension/CLI versions are **best-effort/unverified**. Newer major
+  versions or protocol-affecting changes require re-validation. There is no runtime
+  version gate: the bridge tolerates unknown frames and tolerates command-list shape
+  changes rather than refusing to run.
+
+## Integration assumptions
+
+The bridge relies on these extension/CLI behaviors (validated against the baseline):
+
+- The extension invokes the wrapper as `wrapper <real-claude-binary> <args...>` via
+  `claudeCode.claudeProcessWrapper`.
+- Extension <-> CLI traffic is stream-json NDJSON over stdio.
+- The `initialize` response carries a command list; `/bgs` is injected tolerantly
+  (skipped with `bgs_command_inject_skipped` when the list is missing, malformed, or
+  already contains `bgs`).
+- Control requests use `control_request` / `control_response` frames, including
+  `can_use_tool` (permission and `AskUserQuestion`), `hook_callback`, `mcp_message`,
+  `request_user_dialog`, and `end_session`; cancellation uses
+  `control_cancel_request`.
+- Resume uses `--resume <provider-session-id>`; session-id matching uses
+  `--session-id`.
+- Transcripts live at `~/.claude/projects/<encoded-cwd>/<session-id>.jsonl`; no custom
+  `CLAUDE_CONFIG_DIR` is set.
+
+## Upgrade and compatibility process
+
+When updating the extension, CLI, or Node.js:
+
+1. Update the extension/CLI (and Node if needed).
+2. Run the full test suite: `node --test test/*.test.mjs` (formal) and `npm test`
+   (formal + spike/capture tests).
+3. Run the real-extension click-through checklist in
+   [`docs/deployment.md`](deployment.md) and [`spike/handoff.md`](../spike/handoff.md).
+4. Inspect the daemon log for `bgs_command_inject_skipped`, protocol errors, or
+   unexpected/unknown control requests.
+5. If the protocol shape or behavior changed, re-capture with the spike capture
+   tooling (temporary machine-settings backup/restore, sanitized evidence under
+   `spike/`, delete raw captures afterwards) and update the baseline, evidence, and
+   release notes.
+
+## When to re-capture the protocol
+
+Re-capture protocol evidence when any of these occur:
+
+- Extension/CLI update.
+- The `initialize` command list or control-request shapes change.
+- `/bgs` injection is skipped or fails.
+- Reattach/resume fails, or `session_held_by_background` appears.
+- New unknown control requests are observed.
+- Unexpected telemetry or auth traffic is observed.
+
+## Offline / no-Anthropic-services check
+
+The wrapper sets these defaults when unset (covered by the offline-defaults test in
+`test/daemon-bridge.test.mjs`, "wrapper sets offline defaults for nonessential traffic,
+telemetry, and auto-update"):
+
+- `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
+- `DISABLE_TELEMETRY=1`
+- `DISABLE_AUTOUPDATER=1`
+
+To confirm worker traffic is local-only:
+
+- Verify the worker environment carries `ANTHROPIC_BASE_URL` pointing at the local
+  router (e.g. `http://127.0.0.1:3456`) and `ANTHROPIC_AUTH_TOKEN` injected by direnv,
+  with no `CLAUDE_CONFIG_DIR`.
+- Confirm active worker sockets connect only to the local router, and that no
+  Anthropic login, cloud, telemetry, or auto-update traffic occurs.
+- See the recorded real-worker env/socket check in
+  [`docs/verification/spec1-core-session-bridge.md`](verification/spec1-core-session-bridge.md)
+  and capture evidence in
+  [`spike/spike-capture-evidence.md`](../spike/spike-capture-evidence.md) and
+  [`spike/spike-capture-protocol.md`](../spike/spike-capture-protocol.md).
