@@ -160,7 +160,13 @@ export class Daemon {
   }
 
   async start() {
-    fs.mkdirSync(path.dirname(this.socketPath), { recursive: true, mode: 0o700 });
+    const stateDir = path.dirname(this.socketPath);
+    fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    try {
+      fs.chmodSync(stateDir, 0o700);
+    } catch (err) {
+      this.log(`permissions_warn path=${stateDir} message=${JSON.stringify(String(err.message))}`);
+    }
     this.lockPath = `${this.socketPath}.lock`;
     await this.acquireInstanceLock();
     try {
@@ -483,5 +489,6 @@ export class Daemon {
     }
     this.releaseLock();
     this.releaseInstanceLock();
+    this.log('daemon_stopped');
   }
 }

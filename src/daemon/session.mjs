@@ -558,12 +558,16 @@ export class Session {
     if (!this.worker || !this.alive) return Promise.resolve();
     this.alive = false;
     const worker = this.worker;
+    this.daemon.log(`worker_stop_requested session=${this.id} signal=SIGTERM`);
     try { worker.kill('SIGTERM'); } catch { /* already gone */ }
     if (worker.exitCode !== null || worker.signalCode !== null) return Promise.resolve();
     return new Promise((resolve) => {
       const killTimer = setTimeout(() => {
         try {
-          if (worker.exitCode === null && worker.signalCode === null) worker.kill('SIGKILL');
+          if (worker.exitCode === null && worker.signalCode === null) {
+            this.daemon.log(`worker_force_kill session=${this.id} signal=SIGKILL`);
+            worker.kill('SIGKILL');
+          }
         } catch { /* ignore */ }
       }, 2000);
       worker.once('close', () => {

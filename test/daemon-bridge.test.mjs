@@ -1516,6 +1516,9 @@ test('concurrent wrapper autostart yields one daemon that outlives clients', asy
   const log = readDaemonLog();
   assert.equal((log.match(/daemon_listening/g) || []).length, 1);
   assert.equal((log.match(/worker_start /g) || []).length, 2);
+  assert.equal(fs.statSync(logPath).mode & 0o777, 0o600);
+  assert.match(log, /daemon_start node=v\d+\.\d+\.\d+ protocol=2 socket=/);
+  assert.match(log, /log_max_bytes=\d+ log_keep_files=\d+/);
 
   c1.endInput();
   c2.endInput();
@@ -2035,6 +2038,37 @@ test('daemon stop force-kills a SIGTERM-ignoring worker and flushes logs', async
   assert.match(log, /signal=SIGTERM/);
   assert.match(log, /daemon_stopping/);
   assert.match(log, /worker_exit/);
+  assert.match(log, /daemon_start node=v\d+\.\d+\.\d+ protocol=2 socket=/);
+  assert.match(log, /log_max_bytes=\d+ log_keep_files=\d+/);
+  assert.match(log, /worker_stop_requested session=\S+ signal=SIGTERM/);
+  assert.match(log, /daemon_stopped/);
+});
+
+test('daemon normalizes a pre-existing loose state directory to 0700', async (t) => {
+  const root = makeTempDir();
+  const stateDir = path.join(root, 'state');
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.chmodSync(stateDir, 0o775);
+  const socketPath = path.join(stateDir, 'daemon.sock');
+  const logPath = path.join(stateDir, 'daemon.log');
+  const proc = spawn(
+    process.execPath,
+    [daemonMainPath, '--socket', socketPath, '--log', logPath, '--no-web'],
+    { env: { ...process.env }, stdio: 'ignore' },
+  );
+  t.after(() => {
+    try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  try {
+    await waitFor(async () => fs.existsSync(socketPath) && await tryConnect(socketPath), 5000, 'daemon socket');
+    assert.equal(fs.statSync(stateDir).mode & 0o777, 0o700);
+    assert.match(fs.readFileSync(logPath, 'utf8'), /daemon_start /);
+  } finally {
+    if (proc.exitCode === null) {
+      proc.kill('SIGTERM');
+      await new Promise((resolve) => proc.once('exit', resolve));
+    }
+  }
 });
 
 test('two clients attaching to a session with a pending request both get replay after init', async (t) => {
@@ -2970,6 +3004,15 @@ test('bgs state persists across worker revive and resets hidden on a new daemon'
   t.after(() => {
     try { fs.rmSync(daemon2.dir, { recursive: true, force: true }); } catch { /* ignore */ }
   });
+  const raw2 = new ProtocolClient(daemon2.socketPath);
+  t.after(() => raw2.close());
+  raw2.send({ type: 'list_sessions', request_id: 'ls2' });
+  const emptyList = await raw2.waitFor(
+    (message) => message.type === 'session_list' && message.request_id === 'ls2',
+    5000,
+    'empty session list after restart',
+  );
+  assert.equal(emptyList.sessions.length, 0);
   const stateFile2 = path.join(daemon2.dir, 'state.ndjson');
   const c3 = new TestClient({ socketPath: daemon2.socketPath, stateFile: stateFile2, args: ['--resume', providerId] });
   t.after(() => c3.kill());

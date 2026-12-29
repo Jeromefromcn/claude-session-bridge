@@ -105,22 +105,19 @@ function daemonLogFile() {
 }
 
 function spawnDaemonDetached() {
-  let logFd = 'ignore';
+  const args = [daemonMainPath, '--socket', socketPath];
   try {
-    logFd = fs.openSync(daemonLogFile(), 'a', 0o600);
+    args.push('--log', daemonLogFile());
   } catch {
-    logFd = 'ignore';
+    // Let the daemon start without file logging if the state dir is unavailable.
   }
-  const child = spawn(process.execPath, [daemonMainPath, '--socket', socketPath], {
+  const child = spawn(process.execPath, args, {
     cwd: process.cwd(),
     env: process.env,
     detached: true,
-    stdio: ['ignore', logFd, logFd],
+    stdio: 'ignore',
   });
   child.unref();
-  if (typeof logFd === 'number') {
-    try { fs.closeSync(logFd); } catch { /* ignore */ }
-  }
   debugLog(`spawned daemon pid=${child.pid}`);
 }
 

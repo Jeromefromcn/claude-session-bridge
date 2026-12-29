@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-import { getMaxLineBytes, getSocketPath } from '../shared/protocol.mjs';
+import { PROTOCOL_VERSION, getMaxLineBytes, getSocketPath } from '../shared/protocol.mjs';
 import { Daemon } from './daemon.mjs';
-import { createLogger } from './log.mjs';
+import { createLogger, getLogPolicy } from './log.mjs';
 import { WebServer } from './web.mjs';
 
 function parseArgs(argv) {
@@ -22,11 +22,23 @@ function parseArgs(argv) {
 }
 
 const options = parseArgs(process.argv.slice(2));
-const logger = createLogger({ logFile: options.logFile });
+const logPolicy = getLogPolicy(process.env);
+const logger = createLogger({ logFile: options.logFile, ...logPolicy });
 
 function log(message) {
   logger.log(message);
 }
+
+let fatalLogged = false;
+function logFatal(kind, err) {
+  if (fatalLogged) return;
+  fatalLogged = true;
+  log(`${kind} message=${JSON.stringify(String(err?.message ?? err))}`);
+  logger.close().then(() => process.exit(1));
+}
+
+process.on('uncaughtException', (err) => logFatal('uncaught_exception', err));
+process.on('unhandledRejection', (reason) => logFatal('unhandled_rejection', reason));
 
 const daemon = new Daemon({ socketPath: options.socketPath, log, maxLineBytes: getMaxLineBytes(process.env) });
 let webServer = null;
@@ -47,6 +59,8 @@ process.on('SIGINT', () => { shutdown('SIGINT'); });
 process.on('SIGHUP', () => { shutdown('SIGHUP'); });
 
 daemon.start().then(async () => {
+  const webTarget = options.webEnabled ? `${options.webBind}:${options.webPort}` : 'disabled';
+  log(`daemon_start node=${process.version} protocol=${PROTOCOL_VERSION} socket=${options.socketPath} web=${webTarget} log_max_bytes=${logPolicy.maxBytes} log_keep_files=${logPolicy.keepFiles}`);
   if (!options.webEnabled) return;
   try {
     webServer = new WebServer(daemon, {
