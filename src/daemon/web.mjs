@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getSessionHistory, getSessionTitle } from './history.mjs';
+import {
+  HISTORY_DEFAULT_LIMIT,
+  HISTORY_MAX_LIMIT,
+  getSessionHistory,
+  getSessionTitle,
+} from './history.mjs';
 import {
   buildPermissionDecision,
   buildQuestionAnswers,
@@ -192,10 +197,35 @@ export class WebServer {
       }
 
       if (!action && req.method === 'GET') {
+        const limitParam = url.searchParams.get('history_limit');
+        let limit = HISTORY_DEFAULT_LIMIT;
+        if (limitParam !== null) {
+          if (!/^\d+$/.test(limitParam)) {
+            json(res, 400, { error: `history_limit must be an integer between 1 and ${HISTORY_MAX_LIMIT}` });
+            return;
+          }
+          limit = Number(limitParam);
+          if (limit < 1 || limit > HISTORY_MAX_LIMIT) {
+            json(res, 400, { error: `history_limit must be an integer between 1 and ${HISTORY_MAX_LIMIT}` });
+            return;
+          }
+        }
+        const beforeParam = url.searchParams.get('history_before');
+        const before = beforeParam ? beforeParam : null;
+        let history;
+        try {
+          history = getSessionHistory(session, { limit, before });
+        } catch (err) {
+          if (err && err.code === 'INVALID_HISTORY_CURSOR') {
+            json(res, 400, { error: 'invalid history cursor' });
+            return;
+          }
+          throw err;
+        }
         json(res, 200, {
           session: sessionSummary(session),
           pending: session.listWebAnswerablePending().map(serializePendingPrompt),
-          history: getSessionHistory(session),
+          history,
         });
         return;
       }

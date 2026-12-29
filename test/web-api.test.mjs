@@ -779,3 +779,61 @@ test('web-origin message text resembling /bgs is forwarded as a normal message',
   const detail = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}`);
   assert.equal(detail.status, 200);
 });
+
+test('history API paginates, bounds, and validates query parameters', async (t) => {
+  const daemon = await startDaemonWithWeb(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => client.kill());
+  await initializeClient(client, 'init-1');
+  await enableBgs(client);
+  const sessions = await apiFetch(daemon.webUrl, '/api/sessions');
+  const sessionId = sessions.data.sessions[0].id;
+
+  for (let i = 0; i < 30; i += 1) {
+    const posted = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/messages`, {
+      method: 'POST',
+      body: { text: `msg-${i}` },
+    });
+    assert.equal(posted.status, 202);
+  }
+  await client.waitFor(
+    (frame) => frame.type === 'result' && frame.result === 'echo:msg-29',
+    10000,
+    'last echo result',
+  );
+
+  const first = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}`);
+  assert.equal(first.status, 200);
+  assert.equal(first.data.history.messages.length, 50);
+  assert.equal(first.data.history.hasMore, true);
+  assert.equal(typeof first.data.history.nextCursor, 'string');
+  const firstIds = first.data.history.messages.map((message) => message.id);
+  assert.equal(new Set(firstIds).size, firstIds.length);
+  const firstSeqs = firstIds.map((id) => Number(id.split(':')[1]));
+  assert.deepEqual(firstSeqs, [...firstSeqs].sort((a, b) => a - b));
+
+  const second = await apiFetch(
+    daemon.webUrl,
+    `/api/sessions/${sessionId}?history_before=${encodeURIComponent(first.data.history.nextCursor)}&history_limit=50`,
+  );
+  assert.equal(second.status, 200);
+  assert.equal(second.data.history.messages.length, 10);
+  assert.equal(second.data.history.hasMore, false);
+  assert.equal(second.data.history.nextCursor, null);
+  const firstSet = new Set(firstIds);
+  assert.equal(second.data.history.messages.some((message) => firstSet.has(message.id)), false);
+
+  const maxLimit = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}?history_limit=200`);
+  assert.equal(maxLimit.status, 200);
+
+  for (const bad of ['0', '201', 'abc']) {
+    const invalid = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}?history_limit=${bad}`);
+    assert.equal(invalid.status, 400);
+    assert.deepEqual(invalid.data, { error: 'history_limit must be an integer between 1 and 200' });
+  }
+
+  const badCursor = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}?history_before=bogus`);
+  assert.equal(badCursor.status, 400);
+  assert.deepEqual(badCursor.data, { error: 'invalid history cursor' });
+});
