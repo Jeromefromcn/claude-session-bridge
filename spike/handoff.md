@@ -18,8 +18,8 @@
   - Bounded rotating redacted daemon log (5 MiB active, 3 rotated files, `0700` dir / `0600` files; `CSB_LOG_MAX_BYTES`/`CSB_LOG_KEEP_FILES` overrides); wrapper auto-spawn passes `--log`; lifecycle diagnostics (`daemon_start`, `worker_stop_requested`, `daemon_stopped`, fatal error handlers); state-dir permission normalization.
   - Capture proxy size cap (`CSB_CAPTURE_MAX_BYTES`, one final `capture_truncated` marker).
   - Web UI pending prompt area moved immediately above the composer with scroll-on-new behavior.
-  - Formal docs: [`docs/deployment.md`](../docs/deployment.md) (docs-only deployment/operations, systemd/nginx reference snippets for `docker-gitops`), [`docs/compatibility.md`](../docs/compatibility.md), and [`docs/verification/spec5-acceptance.md`](../docs/verification/spec5-acceptance.md) (automated results recorded; manual real-extension click-through pending).
-  - Cleanup: obsolete `web-token` removed; state dir normalized to `0700`; `bgs-probe/` and its active extension-host proxy processes left untouched (remove the directory after those sessions close).
+  - Formal docs: [`docs/deployment.md`](../docs/deployment.md) (docs-only deployment/operations, systemd/nginx reference snippets for `docker-gitops`), [`docs/compatibility.md`](../docs/compatibility.md), and [`docs/verification/spec5-acceptance.md`](../docs/verification/spec5-acceptance.md) (automated + manual real-extension click-through recorded 2026-12-29, including two prompt-replay fixes found during manual testing).
+  - Cleanup: obsolete `web-token` removed; state dir normalized to `0700`; machine settings symlink restored to dotfiles; verification daemon stopped; `bgs-probe/` has no active proxy processes now (directory left for user-confirmed removal).
 
 ## Commands
 
@@ -53,9 +53,9 @@ To use the extension with the bridge, point `claudeCode.claudeProcessWrapper` at
 - Custom Anthropic-compatible router is at `http://127.0.0.1:3456` via direnv; no Anthropic login/services are used.
 - A VS Code extension host and live Claude sessions are running. Do not disrupt them while verifying; do not leave temporary wrapper settings behind.
 
-## Remaining manual verification (real extension UI)
+## Manual real-extension verification (completed)
 
-The headless server cannot click the extension webview to open/type in a fresh chat, so the real-extension UI click-through is the one remaining Spec 5 acceptance check. The full Spec 5 checklist (including new pending-prompt placement/scroll and the final daemon build restart gate) is in [`docs/verification/spec5-acceptance.md`](../docs/verification/spec5-acceptance.md) (Task 8); deployment/operations details are in [`docs/deployment.md`](../docs/deployment.md). When a user is at the VS Code UI:
+Completed 2026-12-29 with the user at the VS Code UI; full results and the two prompt-replay fixes are recorded in [`docs/verification/spec5-acceptance.md`](../docs/verification/spec5-acceptance.md) (Task 8). Deployment/operations details are in [`docs/deployment.md`](../docs/deployment.md). The procedure used was:
 
 1. Back up the machine settings symlink without editing dotfiles:
    `cp -a ~/.vscode-server/data/Machine/settings.json ~/.vscode-server/data/Machine/settings.json.csb-bak-YYYYMMDD`
@@ -68,10 +68,9 @@ The headless server cannot click the extension webview to open/type in a fresh c
 
 ## Suggested next steps
 
-1. Complete the manual real-extension click-through above and fill in the results table in `docs/verification/spec5-acceptance.md`; capture any extension-specific hook/control frames observed (e.g., `hook_callback`, `request_user_dialog`) and update `spike-capture-protocol.md`.
-2. Copy the systemd user unit and nginx reference snippets from `docs/deployment.md` into `docker-gitops` (actual ops assets live there, not in this repo), set `CSB_WEB_ALLOWED_HOSTS` and `CSB_DAEMON_AUTOSTART=0` appropriately, and keep the daemon loopback-only.
-3. After the active VS Code extension-host sessions using `~/.local/state/claude-session-bridge/bgs-probe/` close, remove that remnant directory (do not kill active processes).
-4. Follow the upgrade/re-capture process in `docs/compatibility.md` when updating the extension/CLI/Node.
+1. Copy the systemd user unit and nginx reference snippets from `docs/deployment.md` into `docker-gitops` (actual ops assets live there, not in this repo), set `CSB_WEB_ALLOWED_HOSTS` and `CSB_DAEMON_AUTOSTART=0` appropriately, and keep the daemon loopback-only.
+2. Remove `~/.local/state/claude-session-bridge/bgs-probe/` once confirmed no extension-host sessions need it (no active `proxy.mjs` processes remain).
+3. Follow the upgrade/re-capture process in `docs/compatibility.md` when updating the extension/CLI/Node.
 
 ## Safety rules
 

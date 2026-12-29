@@ -15,8 +15,8 @@
 
 | Command | Result | Notes |
 |---|---|---|
-| `node --test test/*.test.mjs` | **PASS** — 125 tests, 125 pass, 0 fail (exit 0) | Formal suite, including new `test/log.test.mjs`, extended `test/daemon-bridge.test.mjs`, `test/web-ui-static.test.mjs`, `test/web-ui-behavior.test.mjs`. |
-| `npm test` | **PASS** — 133 tests, 133 pass, 0 fail (exit 0) | Formal suite plus `spike/test/*.test.mjs` (8), including new capture cap/permission tests. |
+| `node --test test/*.test.mjs` | **PASS** — 128 tests, 128 pass, 0 fail (exit 0) | Formal suite, including new `test/log.test.mjs`, extended `test/daemon-bridge.test.mjs` (replayed-question answer handling), `test/web-ui-static.test.mjs`, `test/web-ui-behavior.test.mjs`. |
+| `npm test` | **PASS** — 136 tests, 136 pass, 0 fail (exit 0) | Formal suite plus `spike/test/*.test.mjs` (8), including new capture cap/permission tests. |
 
 ### Covered automated scenarios
 
@@ -44,6 +44,13 @@
   `test/web-ui-behavior.test.mjs`): `messages` precedes `pendingArea` precedes
   `composer` in HTML; new pending prompt scrolls to the bottom once and repeated
   same-pending polls do not re-scroll; session-switch reset of seen prompt ids.
+- **Prompt replay fixes** (`test/daemon-bridge.test.mjs`): answering/resolving a
+  prompt broadcasts `control_cancel_request` to all clients (including the answering
+  client); replayed extension AskUserQuestion answer text (`Answering your earlier
+  question ...` / `... questions:`) is converted to a canonical `control_response`
+  for the matching pending question (single, multi-question, multi-select); late
+  duplicate replayed-question answer text after resolution is ignored and not
+  forwarded to the worker.
 - **Existing Spec 1–4 regressions**: full formal suite green (protocol, bridge,
   prompt/control-request handling, `/bgs`, history, web API guards/pagination/UI).
 
@@ -66,12 +73,12 @@
 
 | Check | Result | Observed |
 |---|---|---|
-| Settings symlink unchanged | **PASS** | `readlink -f ~/.vscode-server/data/Machine/settings.json` = `/home/ubuntu/jerome/docker-gitops/vps_oracle/dotfiles/vscode/machine-settings.json`. |
-| No temporary settings backups | **PASS** | No `~/.vscode-server/data/Machine/settings.json.csb-bak-*` files. |
+| Settings symlink restored | **PASS** | `readlink -f ~/.vscode-server/data/Machine/settings.json` = `/home/ubuntu/jerome/docker-gitops/vps_oracle/dotfiles/vscode/machine-settings.json`; temporary settings copy removed and backup symlink restored via `mv -f`. |
+| No temporary settings backups | **PASS** | No `~/.vscode-server/data/Machine/settings.json.csb-bak-*` files remain. |
 | No raw captures | **PASS** | `~/.local/state/claude-session-bridge/captures` absent. |
 | Repo secret-pattern scan | **PASS** | `git grep` for `sk-ant-*`, raw `ANTHROPIC_AUTH_TOKEN=<value>`, and long `Bearer <token>` found only the existing redaction-test literal in `docs/superpowers/plans/2026-12-29-mobile-web-ui.md` (`ANTHROPIC_AUTH_TOKEN=secretvalue` example); no real credentials. |
 | Daemon log secret scan | **PASS** | No raw secret patterns in `~/.local/state/claude-session-bridge/daemon.log` (0 matches). |
-| State remnant inspection | **PASS** | State dir mode normalized `775` → `700`; `daemon.log`, `daemon.sock`, `daemon.sock.lock` are `600`; obsolete `web-token` removed; `bgs-probe/` (`0700`) and its 5 active `proxy.mjs` processes left untouched (in use by active VS Code extension hosts; remove `bgs-probe/` after those sessions close). No other remnants. |
+| State remnant inspection | **PASS** | State dir mode `700`; `daemon.log` `600`; verification daemon stopped cleanly (socket/lock removed; log ends with `daemon_stopped`); obsolete `web-token` removed; temp `/tmp/csb-perm-test.txt` removed; `bgs-probe/` has no active `proxy.mjs` processes now — directory left for user-confirmed removal. No other remnants. |
 
 ## Local-router / no-Anthropic-services check
 
@@ -82,52 +89,65 @@
   `ANTHROPIC_AUTH_TOKEN` set (value not logged), no `CLAUDE_CONFIG_DIR`, active worker
   sockets only to `127.0.0.1:3456`, and no token/prompt content in the daemon log
   (`docs/verification/spec1-core-session-bridge.md`).
-- Worker env expectation: `ANTHROPIC_BASE_URL` points at the local router,
-  `ANTHROPIC_AUTH_TOKEN` is injected by direnv, nonessential traffic/telemetry/
-  auto-updater are disabled, and no custom `CLAUDE_CONFIG_DIR` is set. Real manual
-  confirmation happens during the Task 8 click-through; no separate headless
-  live-model run is required.
+- Worker env confirmed on the live verification worker (pid 323858):
+  `ANTHROPIC_BASE_URL=http://127.0.0.1:3456`, `ANTHROPIC_AUTH_TOKEN` set (value not
+  logged/printed), `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_TELEMETRY=1`,
+  `DISABLE_AUTOUPDATER=1`, `CLAUDE_CONFIG_DIR` unset; worker sockets connected only to
+  `127.0.0.1:3456`; daemon log secret scan 0 matches.
 
 ## Cleanup record
 
 - Removed obsolete `~/.local/state/claude-session-bridge/web-token` (was present).
 - Normalized `~/.local/state/claude-session-bridge` permissions to `0700`
   (was `775`; verified with `stat -c '%a'`).
-- Left `~/.local/state/claude-session-bridge/bgs-probe/` and its active `proxy.mjs`
-  processes untouched (active VS Code extension hosts use them); delete the directory
-  after those sessions close. No processes were killed.
+- Restored the machine settings symlink to the dotfiles target and removed the temporary
+  backup (`settings.json.csb-bak-20261229`); no temporary settings edits remain.
+- Stopped the verification daemon cleanly after the click-through (socket/lock removed;
+  log ends with `daemon_stopped`).
+- Removed temp probe file `/tmp/csb-perm-test.txt`.
+- `~/.local/state/claude-session-bridge/bgs-probe/` now has no active `proxy.mjs`
+  processes; the directory was left in place for user-confirmed removal. No processes
+  were killed.
 - No other temporary files, raw captures, or temporary machine-settings edits remain.
 
 ## Manual real-extension click-through (Task 8)
 
-Status: **pending (Task 8)** — requires the user at the VS Code UI. Before starting,
-confirm with the user that no active workers/sessions need to survive, check
-`/api/sessions`/`list_sessions`, gracefully stop any old daemon, and confirm the new
-daemon build logs `daemon_start node=... protocol=2 ... log_max_bytes=... log_keep_files=...`.
+Status: **PASS** — completed 2026-12-29 with the user at the VS Code UI on the remote
+host using the official extension (`2.1.358`) and the final daemon build.
 
-Checklist (from `spike/handoff.md`):
+### Procedure and final build
 
-1. Back up the machine settings symlink without editing dotfiles
-   (`cp -a ~/.vscode-server/data/Machine/settings.json ...csb-bak-YYYYMMDD`).
-2. Replace the symlink with a regular copy of the dotfiles target and change only
-   `claudeCode.claudeProcessWrapper` to
-   `/home/ubuntu/jerome/claude-session-bridge/bin/csb-wrapper.sh`.
-3. Open a new chat in the official extension; confirm normal streaming.
-4. Trigger a tool permission request and `AskUserQuestion`; confirm prompt visible and
-   answerable in the extension.
-5. Send `/bgs` / `/bgs status` / `/bgs on`; confirm feedback in extension chat and
-   session appears in the web UI.
-6. Open the web UI: session listed, history renders, pending prompt appears near/above
-   the composer (not above the history), new pending prompt scrolls into view, answering
-   works, follow-up message from web shows in extension/history.
-7. Reload/reopen the conversation while the daemon holds the session; confirm
-   reattach/context and no `session_held_by_background`; pending prompt replays.
-8. Send `/bgs off`; confirm session disappears from web UI while worker/extension
-   conversation continues.
-9. Confirm no Anthropic services/telemetry: local router env/worker behavior works, no
-   login/cloud/auto-update traffic.
-10. Restore the exact backup symlink
-    (`mv -f ~/.vscode-server/data/Machine/settings.json.csb-bak-YYYYMMDD ~/.vscode-server/data/Machine/settings.json`)
-    and verify `readlink -f` resolves to the dotfiles target.
+- Backed up the machine settings symlink as `settings.json.csb-bak-20261229`, replaced
+  the symlink with a regular copy of the dotfiles target, and changed only
+  `claudeCode.claudeProcessWrapper` to
+  `/home/ubuntu/jerome/claude-session-bridge/bin/csb-wrapper.sh`.
+- Gracefully stopped the old daemon (PID 100522; no active sessions to preserve after
+  user confirmation), then started the final build per `docs/deployment.md` (PID 249752,
+  later restarted with fixes as PID 294255, PID 319843). Log confirmed
+  `daemon_start node=v24.14.0 protocol=2 socket=/home/ubuntu/.local/state/claude-session-bridge/daemon.sock web=127.0.0.1:3888 log_max_bytes=5242880 log_keep_files=3`
+  and `daemon_listening`; state dir `700`, log/socket/lock `600`.
+- After the click-through, restored the exact backup symlink and verified
+  `readlink -f ~/.vscode-server/data/Machine/settings.json` resolves to the dotfiles
+  target; stopped the verification daemon.
 
-Results to be filled in after execution.
+### Results
+
+| # | Check | Result | Observed |
+|---|---|---|---|
+| 1 | New chat streams through bridge | **PASS** | New chat initialized and streamed normal replies through the wrapper/daemon. |
+| 2 | Tool permission prompt | **PASS** | Manual permission mode: `Write` prompt appeared and was allowed in the extension (`control_response_accepted ... subtype=can_use_tool`); `/tmp/csb-perm-test.txt` contained `ok` (file later removed). |
+| 3 | `AskUserQuestion` prompt | **PASS** | Question card rendered, selected `Blue`, submitted, and worker received the answer. |
+| 4 | `/bgs` visibility commands | **PASS** | `/bgs status` reported hidden; `/bgs on` showed feedback and web API listed the session (`bgsVisible:true`). |
+| 5 | Web UI pending prompt placement and answer | **PASS** | Session list/history rendered; pending prompt appeared below history and above composer; new prompt scrolled into view; answering from web was accepted (`client=web`). |
+| 6 | Web UI follow-up message | **PASS** | Message sent from web composer appeared in extension chat and history. |
+| 7 | Reload/reconnect and pending prompt replay | **PASS** (after fixes) | Reload/reopen reattached to the same live worker (`reason=reattach`), context retained, no `session_held_by_background`, pending prompt replayed. Initially required two submits; fixed (see issues below) and re-verified both reload and non-reload AskUserQuestion resolve on one submit. |
+| 8 | `/bgs off` | **PASS** | Session disappeared from web UI/API while extension conversation continued. |
+| 9 | Local router / no Anthropic services | **PASS** | Worker env/sockets local-router only (see local-router check above); offline defaults set; no Anthropic login/cloud/auto-update traffic observed. |
+| 10 | Settings restore and cleanup | **PASS** | Symlink restored to `/home/ubuntu/jerome/docker-gitops/vps_oracle/dotfiles/vscode/machine-settings.json`; no backup or temp probe files remain; daemon stopped cleanly. |
+
+### Issues found during manual verification and fixed
+
+| Finding | Fix | Verification |
+|---|---|---|
+| After reload, answering a replayed prompt did not clear the extension prompt until a second submit | Root cause 1: daemon excluded the answering connection from `control_cancel_request` broadcasts. Fix `d590e1f`: broadcast cancel to all clients. | Test updated/renamed (`answering or resolving a prompt cancels the prompt on all clients`); full suite green. |
+| Still required two submits because the extension webview reconstructs an unanswered `AskUserQuestion` from the transcript as a local replay card in addition to the daemon-replayed live `control_request`; the first submit sends a user text message (`Answering your earlier question ...`) instead of a control response | Root cause 2: local replay card answer was forwarded as a plain user message. Fix `ab781f6`: daemon intercepts that exact extension answer text when it matches a pending `AskUserQuestion` record, converts it to a canonical `control_response`, resolves/cancels the live card; late duplicates after resolution are ignored. | 3 new tests (`replayed AskUserQuestion answer text...`, multi-question/multi-select, late ignored); full formal 128/128 and `npm test` 136/136 green; manual re-verification PASS for reload and non-reload. |

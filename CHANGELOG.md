@@ -34,3 +34,9 @@ All notable changes to this project are documented here. Format follows
   acceptance record.
 - Open-source repository documentation and metadata: MIT license, contributing and
   security guides, changelog, and GitHub issue/PR templates.
+
+### Fixed
+- Answered prompts broadcast `control_cancel_request` to all clients, including the
+  answering client, so replayed prompts clear after reload.
+- Replayed extension `AskUserQuestion` answer text is converted to a canonical
+  `control_response` for the matching pending prompt; late duplicates are ignored.

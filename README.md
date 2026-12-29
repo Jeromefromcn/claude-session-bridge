@@ -4,7 +4,7 @@
 
 Keep the official Claude Code VS Code extension as the desktop UI while a local daemon owns the actual session, so the session survives disconnects and a minimal mobile web UI can view messages and answer prompts.
 
-**Status:** In development — Spec 1 (core session bridge), Spec 2 (shared prompt/control-request handling), Spec 3 (`/bgs` visibility), and Spec 4 (minimal mobile web UI/API) are complete. Spec 5 (hardening, deployment and compatibility) hardening/docs are complete — bounded log rotation, capture size cap, lifecycle diagnostics, docs-only deployment guidance, and compatibility notes — pending the manual real-extension click-through (see [docs/roadmap.md](docs/roadmap.md) and [docs/verification/spec5-acceptance.md](docs/verification/spec5-acceptance.md)). Spike-era notes are archived under [spike/](spike/).
+**Status:** Specs 1–5 are complete — core session bridge, shared prompt/control-request handling, `/bgs` visibility, minimal mobile web UI/API, and Spec 5 hardening/deployment/compatibility (bounded log rotation, capture size cap, lifecycle diagnostics, docs-only deployment guidance, compatibility notes, and the manual real-extension click-through recorded 2026-12-29; see [docs/roadmap.md](docs/roadmap.md) and [docs/verification/spec5-acceptance.md](docs/verification/spec5-acceptance.md)). Spike-era notes are archived under [spike/](spike/).
 
 ## Goal
 

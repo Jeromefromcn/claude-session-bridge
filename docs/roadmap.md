@@ -47,7 +47,7 @@ implementation sessions can pick up one phase at a time.
 - [x] Spec 2 — Shared prompt/control-request handling
 - [x] Spec 3 — `/bgs` visibility command
 - [x] Spec 4 — Minimal mobile web UI/API
-- [ ] Spec 5 — Hardening, deployment and compatibility
+- [x] Spec 5 — Hardening, deployment and compatibility
 
 ## Phase order and dependencies
 
@@ -57,7 +57,7 @@ implementation sessions can pick up one phase at a time.
 | 2 | Spec 2 — Shared prompt/control-request handling | Spec 1 | Done — automated tests + manual real-extension verification recorded 2026-12-29 |
 | 3 | Spec 3 — `/bgs` visibility command | Spec 1 (uses Spec 2 replay semantics) | Done — automated tests + manual real-extension verification recorded 2026-12-29 |
 | 4 | Spec 4 — Minimal mobile web UI/API | Spec 2, Spec 3 | Done — automated tests + manual loopback/curl verification recorded 2026-12-29 |
-| 5 | Spec 5 — Hardening, deployment and compatibility | Spec 1; integrate S2–S4 | In progress — automated hardening/docs complete; manual real-extension click-through pending |
+| 5 | Spec 5 — Hardening, deployment and compatibility | Spec 1; integrate S2–S4 | Done — automated tests + manual real-extension verification recorded 2026-12-29 |
 
 Spec 5 items that do not depend on later phases (systemd unit drafting, log/state
 policy, version compatibility notes) may start after Spec 1, but final verification is
@@ -272,7 +272,7 @@ manual verification steps.
 - [x] Extension/CLI version support range and upgrade/compatibility process; when to
   re-capture protocol (baseline CLI/extension `2.1.358`, protocol evidence in
   `spike/spike-capture-evidence.md`).
-- [ ] End-to-end acceptance checklist execution, including manual real-extension
+- [x] End-to-end acceptance checklist execution, including manual real-extension
   click-through and local custom-router/no-Anthropic-services check.
 - [x] Decide spike artifact retention/location (keep marked experimental, move, or tag)
   and clean any temporary deployment/state remnants from testing.
