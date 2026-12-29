@@ -851,6 +851,40 @@ test('POST hide succeeds when the session worker is not running', async (t) => {
   assert.deepEqual(list.data.sessions, []);
 });
 
+test('concurrent hide requests return one 200 and one 404', async (t) => {
+  const daemon = await startDaemonWithWeb(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => client.kill());
+  await initializeClient(client, 'init-1');
+  await enableBgs(client);
+  const sessionId = (await apiFetch(daemon.webUrl, '/api/sessions')).data.sessions[0].id;
+
+  let slowReq;
+  const slow = new Promise((resolve, reject) => {
+    const url = new URL(daemon.webUrl);
+    slowReq = http.request(
+      { hostname: url.hostname, port: url.port, path: `/api/sessions/${sessionId}/hide`, method: 'POST', headers: { 'Content-Type': 'application/json' } },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+      },
+    );
+    slowReq.on('error', reject);
+    slowReq.write('{');
+  });
+  await delay(30);
+
+  const fast = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/hide`, { method: 'POST', body: {} });
+  assert.equal(fast.status, 200);
+
+  slowReq.end('}');
+  const slowResult = await slow;
+  assert.equal(slowResult.status, 404);
+  assert.deepEqual(slowResult.data, { error: 'session not found' });
+});
+
 test('web-origin message text resembling /bgs is forwarded as a normal message', async (t) => {
   const daemon = await startDaemonWithWeb(t);
   const stateFile = path.join(daemon.dir, 'state.ndjson');

@@ -15,8 +15,8 @@
 
 | Command | Result | Notes |
 |---|---|---|
-| `node --test test/*.test.mjs` | **PASS** — 138 tests, 138 pass, 0 fail (exit 0) | Formal suite, including new hide API and UI behavior tests. |
-| `npm test` | **PASS** — 146 tests, 146 pass, 0 fail (exit 0) | Formal suite plus `spike/test/*.test.mjs` (8). |
+| `node --test test/*.test.mjs` | **PASS** — 139 tests, 139 pass, 0 fail (exit 0) | Formal suite, including new hide API and UI behavior tests. |
+| `npm test` | **PASS** — 147 tests, 147 pass, 0 fail (exit 0) | Formal suite plus `spike/test/*.test.mjs` (8). |
 
 ### Covered automated scenarios
 
@@ -31,7 +31,9 @@
 - **Validation and edge cases** (`test/web-api.test.mjs`): GET on `/hide` → 405;
   non-JSON content type → 415; invalid JSON → `400 {"error":"invalid JSON body"}`;
   unknown id → canonical 404; failed attempts leave the session visible; a session
-  whose worker was killed (alive=false) can still be hidden.
+  whose worker was killed (alive=false) can still be hidden; two overlapping hide
+  requests (one holding its body open while the other completes) yield one 200 and
+  one `404 {"error":"session not found"}`.
 - **Web UI behavior** (`test/web-ui-behavior.test.mjs`): Hide button is hidden on the
   sessions view and shown in detail; confirming sends
   `POST /api/sessions/A/hide` with `{}`, returns to the session list, removes the

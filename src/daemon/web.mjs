@@ -326,6 +326,10 @@ export class WebServer {
           json(res, 400, { error: 'invalid JSON body' });
           return;
         }
+        if (session.bgsVisible !== true) {
+          json(res, 404, { error: 'session not found' });
+          return;
+        }
         session.setBgsVisible(false, { client: 'web', action: 'off' });
         json(res, 200, { ok: true });
         return;
