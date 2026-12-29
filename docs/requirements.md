@@ -421,13 +421,17 @@ code remains in its existing paths as existing assets for Spec 1–4.
 11. **Spike retention:** Keep/move/tag existing prototype artifacts as described above.
 12. **Definition of MVP:** Which requirements above are MVP-blocking vs. later phases
     (e.g., daemon restart recovery, service files, compatibility tooling)?
-13. **`/bgs` state persistence:** Should `/bgs` visibility survive worker revival or
-    daemon restart, or reset to hidden by default after restart?
-14. **`/bgs` UX details:** How should status feedback be rendered in the extension chat
-    (synthetic frame vs. client-side notice)? Confirm both `/bgs` toggle and explicit
-    `/bgs on`/`/bgs off` are required.
-15. **Visibility control surface:** Should `/bgs` be controllable only from the VS Code
-    chat, or also through an authenticated API/UI action for already-visible sessions?
+13. **`/bgs` state persistence:** **Resolved (Spec 3, 2026-12-29):** in-memory per
+    session; default hidden; persists across worker exit/revive within the same daemon;
+    resets hidden on daemon restart or a new resumed session (Spec 3 design §5.3
+    C1/C3–C5).
+14. **`/bgs` UX details:** **Resolved (Spec 3, 2026-12-29):** toggle `/bgs` plus explicit
+    `/bgs on`, `/bgs off`, and `/bgs status`; status feedback is rendered as the full
+    synthetic CLI local-command lifecycle in the extension chat, with a post-initialize
+    `commands_changed` refresh (Spec 3 design §5.2, §5.4, §6.4).
+15. **Visibility control surface:** **Resolved (Spec 3, 2026-12-29):** controlled from
+    VS Code chat `/bgs` only; no web/API toggle endpoint; the web API enforces
+    visibility server-side (Spec 3 design §5.3 C7/C8).
 
 ## 11. Acceptance criteria (to refine after review)
 

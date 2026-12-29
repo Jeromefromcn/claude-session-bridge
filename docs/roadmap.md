@@ -45,7 +45,7 @@ implementation sessions can pick up one phase at a time.
 
 - [x] Spec 1 — Core session bridge
 - [x] Spec 2 — Shared prompt/control-request handling
-- [ ] Spec 3 — `/bgs` visibility command
+- [ ] Spec 3 — `/bgs` visibility command (automated tests pass; manual real-extension checklist pending)
 - [ ] Spec 4 — Minimal mobile web UI/API
 - [ ] Spec 5 — Hardening, deployment and compatibility
 
@@ -55,7 +55,7 @@ implementation sessions can pick up one phase at a time.
 |---:|---|---|---|
 | 1 | Spec 1 — Core session bridge | — | Done — automated tests + manual real-extension verification recorded 2026-12-28 |
 | 2 | Spec 2 — Shared prompt/control-request handling | Spec 1 | Done — automated tests + manual real-extension verification recorded 2026-12-29 |
-| 3 | Spec 3 — `/bgs` visibility command | Spec 1 (uses Spec 2 replay semantics) | Not started |
+| 3 | Spec 3 — `/bgs` visibility command | Spec 1 (uses Spec 2 replay semantics) | Automated tests pass; manual real-extension checklist pending |
 | 4 | Spec 4 — Minimal mobile web UI/API | Spec 2, Spec 3 | Prototype exists; lacks `/bgs` filtering and scope tightening |
 | 5 | Spec 5 — Hardening, deployment and compatibility | Spec 1; integrate S2–S4 | Partially started (basic security/tests); deployment/restart policy pending |
 
@@ -170,28 +170,28 @@ ownership, extension behavior, transcripts, or original `/bg`.
 session metadata from Spec 1/2.
 
 **Must deliver:**
-- [ ] Inject `bgs` into the extension-facing `initialize` command list response without
+- [x] Inject `bgs` into the extension-facing `initialize` command list response without
   duplicating or shadowing built-in commands and tolerating command-list shape
   changes; leave original `/bg` untouched.
-- [ ] Intercept `/bgs`, `/bgs on`, `/bgs off`, `/bgs status` user frames in the
+- [x] Intercept `/bgs`, `/bgs on`, `/bgs off`, `/bgs status` user frames in the
   wrapper/daemon before they reach the worker/model; return clear status feedback
   visible in the VS Code chat (verify real extension rendering; choose synthetic frame
   vs client-visible notice).
-- [ ] `/bgs status` reports current `bgsVisible` state without changing it, using the
+- [x] `/bgs status` reports current `bgsVisible` state without changing it, using the
   same extension-chat feedback mechanism.
-- [ ] Per-session `bgsVisible` state, default hidden; toggle/idempotent `on`/`off`;
+- [x] Per-session `bgsVisible` state, default hidden; toggle/idempotent `on`/`off`;
   repeated enter/exit works.
-- [ ] Enter (`on`): session appears in web UI/API and becomes readable, answerable, and
+- [x] Enter (`on`): session appears in web UI/API and becomes readable, answerable, and
   messagable per Spec 4 (pending unresolved prompts become visible, using Spec 2
   replay).
-- [ ] Exit (`off`): hide-only — worker stays alive, in-flight turn continues, pending
+- [x] Exit (`off`): hide-only — worker stays alive, in-flight turn continues, pending
   prompts remain answerable in extension, transcript/extension conversation untouched.
-- [ ] Server-side enforcement: hidden sessions do not appear in web UI/API list/detail and
+- [x] Server-side enforcement: hidden sessions do not appear in web UI/API list/detail and
   cannot be read/messaged/prompt-answered through the API; define response behavior for
   direct access to hidden IDs.
-- [ ] Decide and document `bgsVisible` behavior across worker revival/daemon restart
+- [x] Decide and document `bgsVisible` behavior across worker revival/daemon restart
   (suggested default: hidden unless explicitly requirement says otherwise).
-- [ ] Tests covering command interception, toggle state, API filtering, hide-only
+- [x] Tests covering command interception, toggle state, API filtering, hide-only
   non-interference, and re-enable pending replay.
 
 **Acceptance references:** AC-9; relevant parts of AC-4/AC-5.
