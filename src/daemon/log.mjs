@@ -2,23 +2,89 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { redactSecrets } from '../shared/redact.mjs';
 
-export function createLogger({ logFile = '' } = {}) {
-  let stream = null;
-  if (logFile) {
-    fs.mkdirSync(path.dirname(logFile), { recursive: true, mode: 0o700 });
-    stream = fs.createWriteStream(logFile, { flags: 'a', mode: 0o600 });
+export const DEFAULT_LOG_MAX_BYTES = 5 * 1024 * 1024;
+export const DEFAULT_LOG_KEEP_FILES = 3;
+
+function parsePositiveInt(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+export function getLogPolicy(env = process.env) {
+  const maxBytes = parsePositiveInt(env?.CSB_LOG_MAX_BYTES);
+  const keepFiles = parsePositiveInt(env?.CSB_LOG_KEEP_FILES);
+  return {
+    maxBytes: maxBytes ?? DEFAULT_LOG_MAX_BYTES,
+    keepFiles: keepFiles ?? DEFAULT_LOG_KEEP_FILES,
+  };
+}
+
+function createModeZeroSixHundred(filePath) {
+  const fd = fs.openSync(filePath, 'a', 0o600);
+  try {
+    fs.fchmodSync(fd, 0o600);
+  } finally {
+    fs.closeSync(fd);
   }
+}
+
+export function createLogger({ logFile = '', maxBytes, keepFiles } = {}) {
+  const policy = getLogPolicy();
+  const limit = maxBytes ?? policy.maxBytes;
+  const keep = keepFiles ?? policy.keepFiles;
+  let initialized = false;
+
+  function ensureReady() {
+    if (initialized) return;
+    fs.mkdirSync(path.dirname(logFile), { recursive: true, mode: 0o700 });
+    if (fs.existsSync(logFile)) {
+      try {
+        fs.chmodSync(logFile, 0o600);
+      } catch {
+        // Best effort; write still proceeds.
+      }
+    } else {
+      createModeZeroSixHundred(logFile);
+    }
+    initialized = true;
+  }
+
+  function rotate() {
+    const oldest = `${logFile}.${keep}`;
+    if (fs.existsSync(oldest)) fs.rmSync(oldest, { force: true });
+    for (let i = keep - 1; i >= 1; i -= 1) {
+      const from = `${logFile}.${i}`;
+      const to = `${logFile}.${i + 1}`;
+      if (fs.existsSync(from)) fs.renameSync(from, to);
+    }
+    if (fs.existsSync(logFile)) fs.renameSync(logFile, `${logFile}.1`);
+    createModeZeroSixHundred(logFile);
+  }
+
   return {
     log(message) {
       const line = `${new Date().toISOString()} ${redactSecrets(message)}\n`;
-      if (stream) stream.write(line);
-      else process.stderr.write(line);
+      if (!logFile) {
+        process.stderr.write(line);
+        return;
+      }
+      try {
+        ensureReady();
+        const size = fs.statSync(logFile).size;
+        const bytes = Buffer.byteLength(line, 'utf8');
+        if (size > 0 && size + bytes > limit) rotate();
+        fs.appendFileSync(logFile, line, { mode: 0o600 });
+      } catch {
+        try {
+          process.stderr.write(line);
+        } catch {
+          // Logging must never throw into the daemon.
+        }
+      }
     },
     close() {
-      if (!stream) return Promise.resolve();
-      const current = stream;
-      stream = null;
-      return new Promise((resolve) => current.end(resolve));
+      return Promise.resolve();
     },
   };
 }
