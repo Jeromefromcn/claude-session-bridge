@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { getMaxLineBytes, getSocketPath, getStateDir } from '../shared/protocol.mjs';
 import { Daemon } from './daemon.mjs';
+import { createLogger } from './log.mjs';
 import { WebServer } from './web.mjs';
 
 function parseArgs(argv) {
@@ -24,16 +25,10 @@ function parseArgs(argv) {
 }
 
 const options = parseArgs(process.argv.slice(2));
-let logStream = null;
-if (options.logFile) {
-  fs.mkdirSync(path.dirname(options.logFile), { recursive: true, mode: 0o700 });
-  logStream = fs.createWriteStream(options.logFile, { flags: 'a', mode: 0o600 });
-}
+const logger = createLogger({ logFile: options.logFile });
 
 function log(message) {
-  const line = `${new Date().toISOString()} ${message}`;
-  if (logStream) logStream.write(`${line}\n`);
-  else process.stderr.write(`${line}\n`);
+  logger.log(message);
 }
 
 function resolveWebToken() {
@@ -59,7 +54,7 @@ async function shutdown(signal) {
   log(`signal=${signal}`);
   if (webServer) await webServer.stop();
   await daemon.stop();
-  if (logStream) await new Promise((resolve) => logStream.end(resolve));
+  await logger.close();
   process.exit(0);
 }
 
@@ -82,13 +77,11 @@ daemon.start().then(async () => {
 }).catch((err) => {
   if (err && err.code === 'EALREADY') {
     log(`daemon_already_running socket=${options.socketPath}`);
-    if (logStream) logStream.end(() => process.exit(0));
-    else process.exit(0);
+    logger.close().then(() => process.exit(0));
     return;
   }
   log(`daemon_start_failed message=${JSON.stringify(String(err.message))}`);
-  if (logStream) logStream.end(() => process.exit(1));
-  else process.exit(1);
+  logger.close().then(() => process.exit(1));
 });
 
 // Keep the daemon independent of wrapper stdin/stdout.
