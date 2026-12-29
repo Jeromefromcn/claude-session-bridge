@@ -643,6 +643,7 @@
   });
 
   (async function start() {
+    setInterval(poll, POLL_MS);
     if (!state.token) {
       renderLogin();
       return;
@@ -652,7 +653,6 @@
       if (state.selectedId) showView('detail');
       else showView('sessions');
     }
-    setInterval(poll, POLL_MS);
   })();
 })();
 </script>
