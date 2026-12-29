@@ -252,6 +252,79 @@ function userFrame(text) {
   };
 }
 
+function userFrameWithUuid(text, uuid) {
+  return { ...userFrame(text), uuid };
+}
+
+let sessionInfoRequestCounter = 0;
+async function getSessionInfo(daemon, providerSessionId) {
+  const raw = new ProtocolClient(daemon.socketPath);
+  try {
+    const requestId = `si-helper-${++sessionInfoRequestCounter}`;
+    raw.send({ type: 'session_info', request_id: requestId, providerSessionId });
+    const message = await raw.waitFor(
+      (entry) => entry.type === 'session_info' && entry.request_id === requestId,
+      5000,
+      'session_info helper',
+    );
+    return message.session;
+  } finally {
+    raw.close();
+  }
+}
+
+const isCommandsChanged = (frame) => frame.type === 'system' && frame.subtype === 'commands_changed';
+
+async function waitForCommandsChanged(client, minCount = 1) {
+  await waitFor(
+    () => client.frames.filter(isCommandsChanged).length >= minCount,
+    5000,
+    `commands_changed x${minCount}`,
+  );
+}
+
+async function sendBgsAndWait(client, text, uuid) {
+  const before = client.frames.length;
+  client.send(userFrameWithUuid(text, uuid));
+  await waitFor(
+    () => client.frames.slice(before).some(
+      (frame) => frame.type === 'result' && frame.local_command === 'bgs' && frame.user_message_uuid === uuid,
+    ),
+    5000,
+    `bgs feedback ${uuid}`,
+  );
+  return client.frames.slice(before);
+}
+
+function assertBgsSequence(seq, { uuid, sessionId, feedback, args, text }) {
+  assert.equal(seq.length, 6);
+  assert.deepEqual(seq.map((frame) => [frame.type, frame.state ?? null]), [
+    ['command_lifecycle', 'queued'],
+    ['command_lifecycle', 'started'],
+    ['user', null],
+    ['assistant', null],
+    ['result', null],
+    ['command_lifecycle', 'completed'],
+  ]);
+  for (const frame of seq) assert.equal(frame.session_id, sessionId);
+  for (const index of [0, 1, 5]) {
+    assert.equal(seq[index].command_uuid, uuid);
+    assert.equal(typeof seq[index].uuid, 'string');
+  }
+  assert.equal(seq[2].uuid, uuid);
+  assert.equal(seq[2].isReplay, true);
+  assert.equal(seq[2].message.content[0].text, text);
+  assert.equal(seq[3].message.model, '<synthetic>');
+  assert.deepEqual(seq[3].local_command_run, { command: 'bgs', args });
+  assert.equal(seq[3].local_command_source, `<local-command-stdout>${feedback}</local-command-stdout>`);
+  assert.equal(seq[3].message.content[0].text, feedback);
+  assert.equal(seq[4].num_turns, 0);
+  assert.equal(seq[4].local_command, 'bgs');
+  assert.equal(seq[4].user_message_uuid, uuid);
+  assert.deepEqual(seq[4].user_message_uuids, [uuid]);
+  assert.equal(seq[4].result, feedback);
+}
+
 function initFrame(requestId) {
   return {
     type: 'control_request',
@@ -2720,4 +2793,242 @@ test('initialize injection tolerates existing bgs and invalid command shapes', a
     0,
   );
   assert.match(daemon.readLog(), /bgs_command_inject_skipped .*reason=shape/);
+});
+
+test('bgs commands emit full synthetic lifecycle to sender only and update visibility', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response.response.session_state.session_id;
+  await waitForCommandsChanged(c1, 1);
+
+  const infoBefore = await getSessionInfo(daemon, providerId);
+  assert.equal(infoBefore.bgsVisible, false);
+
+  const c2 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--resume', providerId] });
+  t.after(() => c2.kill());
+  await initializeClient(c2, 'init-2');
+  await waitForCommandsChanged(c1, 2);
+  await waitForCommandsChanged(c2, 1);
+  const c2Start = c2.frames.length;
+
+  const start = c1.frames.length;
+  c1.send(userFrameWithUuid('/bgs', 'cmd-1'));
+  const seq = await (async () => {
+    await waitFor(
+      () => c1.frames.slice(start).some((frame) => frame.type === 'result' && frame.local_command === 'bgs'),
+      5000,
+      'bgs toggle result',
+    );
+    return c1.frames.slice(start, start + 6);
+  })();
+  assertBgsSequence(seq, {
+    uuid: 'cmd-1',
+    sessionId: providerId,
+    feedback: 'bgs: on — visible in the web UI',
+    args: '',
+    text: '/bgs',
+  });
+
+  await delay(100);
+  assert.equal(
+    c2.frames.slice(c2Start).some((frame) => frame.type === 'command_lifecycle'
+      || frame.local_command === 'bgs'
+      || frame.local_command_run?.command === 'bgs'),
+    false,
+    'feedback must only go to the sender connection',
+  );
+  assert.equal(readState(stateFile).filter((entry) => entry.event === 'user_message').length, 0);
+  assert.equal((await getSessionInfo(daemon, providerId)).bgsVisible, true);
+
+  await sendBgsAndWait(c1, '/bgs on', 'cmd-2');
+  const visibleResult = c1.frames.find((frame) => frame.local_command === 'bgs' && frame.user_message_uuid === 'cmd-2');
+  assert.equal(visibleResult.result, 'bgs: on — visible in the web UI');
+  const infoAfterOn = await getSessionInfo(daemon, providerId);
+  assert.equal(infoAfterOn.bgsVisible, true);
+  const updatedAt1 = infoAfterOn.updatedAt;
+
+  await delay(10);
+  await sendBgsAndWait(c1, '/bgs status', 'cmd-3');
+  const statusResult = c1.frames.find((frame) => frame.local_command === 'bgs' && frame.user_message_uuid === 'cmd-3');
+  assert.equal(statusResult.result, 'bgs: on — visible in the web UI');
+  const infoAfterStatus = await getSessionInfo(daemon, providerId);
+  assert.equal(infoAfterStatus.updatedAt, updatedAt1);
+  assert.equal(infoAfterStatus.bgsVisible, true);
+
+  await sendBgsAndWait(c1, '/bgs off', 'cmd-4');
+  const offResult = c1.frames.find((frame) => frame.local_command === 'bgs' && frame.user_message_uuid === 'cmd-4');
+  assert.equal(offResult.result, 'bgs: off — hidden from the web UI');
+  assert.equal((await getSessionInfo(daemon, providerId)).bgsVisible, false);
+
+  await sendBgsAndWait(c1, '/bgs', 'cmd-5');
+  const toggleResult = c1.frames.find((frame) => frame.local_command === 'bgs' && frame.user_message_uuid === 'cmd-5');
+  assert.equal(toggleResult.result, 'bgs: on — visible in the web UI');
+  assert.equal((await getSessionInfo(daemon, providerId)).bgsVisible, true);
+
+  const invalidSeq = await sendBgsAndWait(c1, '/bgs foo', 'cmd-6');
+  assertBgsSequence(invalidSeq.slice(0, 6), {
+    uuid: 'cmd-6',
+    sessionId: providerId,
+    feedback: 'bgs: usage: /bgs [on|off|status] (currently on)',
+    args: 'foo',
+    text: '/bgs foo',
+  });
+  assert.equal((await getSessionInfo(daemon, providerId)).bgsVisible, true);
+  assert.equal(readState(stateFile).filter((entry) => entry.event === 'user_message').length, 0);
+
+  c1.send(userFrameWithUuid('/bgsomething', 'cmd-7'));
+  await waitFor(
+    () => c1.frames.some((frame) => frame.type === 'result' && frame.result === 'echo:/bgsomething'),
+    5000,
+    'normal message echo result',
+  );
+  assert.ok(readState(stateFile).some((entry) => entry.event === 'user_message' && entry.text === '/bgsomething'));
+  assert.equal((await getSessionInfo(daemon, providerId)).bgsVisible, true);
+});
+
+test('bgs on as first action with no provider session id uses empty session_id', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--setting-sources=local'],
+    env: { FAKE_INIT_NO_SESSION_STATE: '1' },
+  });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  assert.equal(initResponse.response.response.session_state, undefined);
+  await waitForCommandsChanged(c1, 1);
+
+  const start = c1.frames.length;
+  await sendBgsAndWait(c1, '/bgs on', 'first-1');
+  const seq = c1.frames.slice(start, start + 6);
+  assertBgsSequence(seq, {
+    uuid: 'first-1',
+    sessionId: '',
+    feedback: 'bgs: on — visible in the web UI',
+    args: 'on',
+    text: '/bgs on',
+  });
+  assert.equal(readState(stateFile).filter((entry) => entry.event === 'user_message').length, 0);
+
+  const raw = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw.close());
+  raw.send({ type: 'list_sessions', request_id: 'ls-bgs' });
+  const list = await raw.waitFor(
+    (message) => message.type === 'session_list' && message.request_id === 'ls-bgs',
+    5000,
+    'session_list for bgs first action',
+  );
+  assert.equal(list.sessions.length, 1);
+  assert.equal(list.sessions[0].bgsVisible, true);
+});
+
+test('bgs state persists across worker revive and resets hidden on a new daemon', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response.response.session_state.session_id;
+  await waitForCommandsChanged(c1, 1);
+  await sendBgsAndWait(c1, '/bgs on', 'persist-1');
+  assert.equal((await getSessionInfo(daemon, providerId)).bgsVisible, true);
+
+  const firstPid = readState(stateFile).find((item) => item.event === 'start').pid;
+  c1.endInput();
+  await c1.waitExit();
+  process.kill(firstPid, 'SIGKILL');
+  await waitFor(() => daemon.readLog().includes('worker_exit'), 3000, 'worker exit');
+
+  const c2 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--resume', providerId] });
+  t.after(() => c2.kill());
+  await initializeClient(c2, 'init-2');
+  assert.equal((await getSessionInfo(daemon, providerId)).bgsVisible, true);
+
+  daemon.proc.kill('SIGTERM');
+  await new Promise((resolve) => daemon.proc.once('exit', resolve));
+
+  const daemon2 = await startDaemon(t);
+  t.after(() => {
+    try { fs.rmSync(daemon2.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  const stateFile2 = path.join(daemon2.dir, 'state.ndjson');
+  const c3 = new TestClient({ socketPath: daemon2.socketPath, stateFile: stateFile2, args: ['--resume', providerId] });
+  t.after(() => c3.kill());
+  await initializeClient(c3, 'init-3');
+  const info2 = await getSessionInfo(daemon2, providerId);
+  assert.equal(info2.bgsVisible, false);
+});
+
+test('bgs off during an in-flight turn keeps the worker running and completes the turn', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response.response.session_state.session_id;
+  await waitForCommandsChanged(c1, 1);
+
+  c1.send(userFrame('slow work'));
+  await c1.waitFor(
+    (frame) => frame.type === 'assistant' && frame.message?.content?.[0]?.text === 'slow-start',
+    5000,
+    'slow-start',
+  );
+  await sendBgsAndWait(c1, '/bgs off', 'mid-1');
+  const offResult = c1.frames.find((frame) => frame.local_command === 'bgs' && frame.user_message_uuid === 'mid-1');
+  assert.equal(offResult.result, 'bgs: off — hidden from the web UI');
+
+  await waitFor(
+    () => readState(stateFile).some((item) => item.event === 'result' && item.text === 'slow-done'),
+    3000,
+    'slow-done result',
+  );
+  const state = readState(stateFile);
+  assert.ok(state.some((item) => item.event === 'result' && item.text === 'slow-done'));
+  assert.equal(
+    state.filter((item) => item.event === 'user_message' && String(item.text).startsWith('/bgs')).length,
+    0,
+  );
+  const info = await getSessionInfo(daemon, providerId);
+  assert.equal(info.bgsVisible, false);
+  assert.equal(info.alive, true);
+});
+
+test('bgs log lines contain only action and visibility', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  await initializeClient(c1, 'init-1');
+  await waitForCommandsChanged(c1, 1);
+  await sendBgsAndWait(c1, '/bgs off', 'log-1');
+  const log = daemon.readLog();
+  assert.match(log, /bgs_command .*action=off visible=false/);
+  assert.ok(!log.includes('/bgs off'), 'log must not contain raw command text');
+  assert.ok(!log.includes('message content'), 'log must not contain message content');
 });

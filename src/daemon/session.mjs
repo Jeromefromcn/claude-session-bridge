@@ -11,7 +11,12 @@ import {
   serializePendingPrompt,
   validateControlResponse,
 } from '../shared/prompts.mjs';
-import { injectBgsCommand, buildCommandsChangedFrame } from '../shared/bgs.mjs';
+import {
+  injectBgsCommand,
+  buildCommandsChangedFrame,
+  parseBgsCommand,
+  buildBgsFeedbackSequence,
+} from '../shared/bgs.mjs';
 
 const MAX_EVENTS = 10000;
 const MAX_PENDING = 2000;
@@ -31,6 +36,7 @@ export class Session {
     this.updatedAt = this.createdAt;
     this.attachedAt = null;
     this.initialized = false;
+    this.bgsVisible = false;
     this.initRequestIds = new Set();
     this.clients = new Map();
     this.pending = new Map();
@@ -97,7 +103,7 @@ export class Session {
       pendingRequests: this.listActivePending().length,
       createdAt: this.createdAt,
       updatedAt: this.updatedAt,
-      bgsVisible: false,
+      bgsVisible: this.bgsVisible,
       workerExit: this.workerExit,
     };
   }
@@ -439,6 +445,13 @@ export class Session {
       this.writeToWorker(raw);
       return;
     }
+    if (conn && conn.socket) {
+      const command = parseBgsCommand(frame);
+      if (command) {
+        this.handleBgsCommand(conn, frame, command);
+        return;
+      }
+    }
     this.recordEvent('in', raw, frame);
 
     if (frame.type === 'control_response') {
@@ -471,6 +484,28 @@ export class Session {
     }
 
     this.writeToWorker(raw);
+  }
+
+  handleBgsCommand(conn, frame, command) {
+    const previous = this.bgsVisible;
+    let next = previous;
+    if (command.kind === 'toggle') next = !previous;
+    else if (command.kind === 'on') next = true;
+    else if (command.kind === 'off') next = false;
+    this.bgsVisible = next;
+    if (next !== previous) this.updatedAt = Date.now();
+    this.daemon.log(`bgs_command session=${this.id} client=${conn.id} action=${command.kind} visible=${next}`);
+    const frames = buildBgsFeedbackSequence({
+      clientUuid: frame.uuid,
+      sessionId: this.providerSessionId || '',
+      kind: command.kind,
+      args: command.args,
+      visible: next,
+      message: frame.message,
+    });
+    for (const item of frames) {
+      this.send(conn, { type: 'frame', frame: JSON.stringify(item) });
+    }
   }
 
   handleClientControlResponse(conn, raw, frame) {
