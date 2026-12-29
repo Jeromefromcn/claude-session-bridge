@@ -24,6 +24,9 @@ All notable changes to this project are documented here. Format follows
 - Minimal token-free mobile web UI/API (Spec 4): loopback-only API behind nginx TLS +
   auth, Host/Origin/JSON-content-type CSRF guards, bounded paginated transcript history,
   pending permission/`AskUserQuestion` cards, and follow-up message composer.
+- Web UI hide action: `POST /api/sessions/:id/hide` and a Hide button on the session
+  detail view hide a `/bgs`-visible session with `/bgs off` semantics; the UI returns
+  to the session list and reminds the user to run `/bgs on` in VS Code to show it again.
 - Hardening, deployment and compatibility (Spec 5): bounded rotating redacted daemon
   log (5 MiB active, 3 rotated files, `0600`/`0700` permissions); wrapper auto-spawn
   passes `--log`; lifecycle diagnostics (`daemon_start`, `worker_stop_requested`,

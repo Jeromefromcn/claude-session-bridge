@@ -344,6 +344,11 @@ final review.
   (visible/hidden) in the extension chat without changing it and without forwarding
   the frame to the worker or model. It is intercepted alongside `/bgs`, `/bgs on`,
   and `/bgs off` and uses the same extension-chat feedback mechanism.
+- FR-10.8 The web UI must let the user hide a `/bgs`-visible session from the web UI
+  itself (`POST /api/sessions/:id/hide`), with the same semantics as `/bgs off`
+  (FR-10.4): worker, in-flight turn, pending prompts, transcript, and extension chat
+  stay intact, and the session becomes 404 on all web routes. Un-hide remains
+  VS Code `/bgs on` only; no web endpoint re-shows a hidden session.
 
 ## 8. Non-functional requirements
 
@@ -453,9 +458,12 @@ code remains in its existing paths as existing assets for Spec 1–4.
     `/bgs on`, `/bgs off`, and `/bgs status`; status feedback is rendered as the full
     synthetic CLI local-command lifecycle in the extension chat, with a post-initialize
     `commands_changed` refresh (Spec 3 design §5.2, §5.4, §6.4).
-15. **Visibility control surface:** **Resolved (Spec 3, 2026-12-29):** controlled from
-    VS Code chat `/bgs` only; no web/API toggle endpoint; the web API enforces
-    visibility server-side (Spec 3 design §5.3 C7/C8).
+15. **Visibility control surface:** **Resolved (Spec 3, 2026-12-29; amended by web UI
+    hide design, 2026-12-29):** show/toggle/status are controlled from VS Code chat
+    `/bgs`; the web UI may additionally hide an already-visible session via
+    `POST /api/sessions/:id/hide` (same semantics as `/bgs off`); no web un-hide
+    endpoint; the web API enforces visibility server-side (Spec 3 design §5.3 C7/C8,
+    [web UI hide design](../superpowers/specs/2026-12-29-web-ui-bgs-off-design.md)).
 
 ## 11. Acceptance criteria (to refine after review)
 
