@@ -7,6 +7,7 @@ import {
   parseJsonLine,
 } from '../shared/protocol.mjs';
 import {
+  buildQuestionAnswers,
   createPendingRecord,
   serializePendingPrompt,
   validateControlResponse,
@@ -21,6 +22,79 @@ import {
 const MAX_EVENTS = 10000;
 const MAX_PENDING = 2000;
 const MAX_STDERR_TAIL = 16384;
+
+const REPLAY_SINGLE_PREFIX = 'Answering your earlier question "';
+const REPLAY_MULTI_PREFIX = 'Answering your earlier questions:';
+
+function optionLabels(question) {
+  if (!Array.isArray(question?.options)) return [];
+  return question.options
+    .map((option) => (option && typeof option === 'object' ? option.label : option))
+    .filter((label) => typeof label === 'string' && label.length > 0);
+}
+
+function parseReplayAnswerValue(question, raw) {
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim();
+  if (!value) return null;
+  if (question?.multiSelect !== true) return value;
+  const labels = optionLabels(question);
+  if (labels.includes(value)) return [value];
+  const parts = value.split(',').map((part) => part.trim()).filter(Boolean);
+  if (parts.length === 0) return null;
+  if (labels.length > 0 && !parts.every((part) => labels.includes(part))) return null;
+  return parts;
+}
+
+function parseReplayedQuestionAnswers(text, questions) {
+  if (typeof text !== 'string' || !Array.isArray(questions) || questions.length === 0) return null;
+  const trimmed = text.trim();
+  const answers = {};
+  if (trimmed.startsWith(REPLAY_SINGLE_PREFIX)) {
+    if (questions.length !== 1) return null;
+    const question = questions[0];
+    const questionText = question?.question;
+    if (typeof questionText !== 'string') return null;
+    const prefix = `${REPLAY_SINGLE_PREFIX}${questionText}": `;
+    if (!trimmed.startsWith(prefix)) return null;
+    const parsed = parseReplayAnswerValue(question, trimmed.slice(prefix.length));
+    if (parsed === null) return null;
+    answers[questionText] = parsed;
+    return answers;
+  }
+  if (!trimmed.startsWith(REPLAY_MULTI_PREFIX)) return null;
+  let position = REPLAY_MULTI_PREFIX.length;
+  for (const question of questions) {
+    const questionText = question?.question;
+    if (typeof questionText !== 'string') return null;
+    const marker = ` - "${questionText}": `;
+    const markerIndex = trimmed.indexOf(marker, position);
+    if (markerIndex < 0) return null;
+    if (trimmed.slice(position, markerIndex).trim() !== '') return null;
+    const valueStart = markerIndex + marker.length;
+    const nextIndex = trimmed.indexOf(' - "', valueStart);
+    const raw = nextIndex < 0 ? trimmed.slice(valueStart) : trimmed.slice(valueStart, nextIndex);
+    const parsed = parseReplayAnswerValue(question, raw);
+    if (parsed === null) return null;
+    answers[questionText] = parsed;
+    position = nextIndex < 0 ? trimmed.length : nextIndex;
+  }
+  if (trimmed.slice(position).trim() !== '') return null;
+  return Object.keys(answers).length === questions.length ? answers : null;
+}
+
+function extractUserMessageText(frame) {
+  if (!frame || frame.type !== 'user') return null;
+  const content = frame.message?.content;
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content) || content.length === 0) return null;
+  const texts = [];
+  for (const block of content) {
+    if (!block || block.type !== 'text' || typeof block.text !== 'string') return null;
+    texts.push(block.text);
+  }
+  return texts.join('\n');
+}
 
 export class Session {
   constructor(daemon, options) {
@@ -435,6 +509,24 @@ export class Session {
     }
   }
 
+  matchReplayedQuestionAnswer(text) {
+    if (typeof text !== 'string') return null;
+    const candidates = [...this.pending.values()]
+      .filter((pending) => pending.kind === 'question' && Array.isArray(pending.questions))
+      .sort((a, b) => {
+        const aActive = !a.resolved && !a.canceled ? 0 : 1;
+        const bActive = !b.resolved && !b.canceled ? 0 : 1;
+        if (aActive !== bActive) return aActive - bActive;
+        return (b.resolvedAt ?? b.canceledAt ?? b.createdAt) - (a.resolvedAt ?? a.canceledAt ?? a.createdAt);
+      });
+    for (const pending of candidates) {
+      const answers = parseReplayedQuestionAnswers(text, pending.questions);
+      if (!answers) continue;
+      return { pending, answers, active: !pending.resolved && !pending.canceled };
+    }
+    return null;
+  }
+
   handleClientFrame(conn, rawLine) {
     let raw = rawLine;
     if (raw.endsWith('\r')) raw = raw.slice(0, -1);
@@ -443,6 +535,22 @@ export class Session {
     if (!frame) {
       this.writeToWorker(raw);
       return;
+    }
+    if (frame.type === 'user') {
+      const replayed = this.matchReplayedQuestionAnswer(extractUserMessageText(frame));
+      if (replayed) {
+        if (replayed.active) {
+          const responseFrame = buildQuestionAnswers(replayed.pending, replayed.answers);
+          const validation = validateControlResponse(replayed.pending, responseFrame);
+          if (validation.valid) {
+            this.daemon.log(`replayed_question_answer session=${this.id} request=${replayed.pending.requestId} client=${conn.id}`);
+            return this.handleClientControlResponse(conn, JSON.stringify(validation.frame), validation.frame);
+          }
+        } else {
+          this.daemon.log(`replayed_question_answer_ignored session=${this.id} request=${replayed.pending.requestId} client=${conn.id}`);
+          return { status: 'ignored' };
+        }
+      }
     }
     if (conn && conn.socket) {
       const command = parseBgsCommand(frame);

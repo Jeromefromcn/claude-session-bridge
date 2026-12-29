@@ -2649,6 +2649,120 @@ test('answering or resolving a prompt cancels the prompt on all clients', () => 
   assert.equal(cancelsP2(writes2).length, 1);
 });
 
+test('replayed AskUserQuestion answer text resolves pending prompt without forwarding user text', () => {
+  const { session, conn, writes, writtenToWorker, logLines } = makeCaptureSession();
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'q1',
+    request: {
+      subtype: 'can_use_tool',
+      tool_name: 'AskUserQuestion',
+      tool_use_id: 'call-q',
+      input: {
+        questions: [{ question: 'Reload replay test?', header: 'T', multiSelect: false, options: [{ label: 'Yes' }, { label: 'No' }] }],
+      },
+    },
+  }));
+  writes.length = 0;
+  const userFrame = {
+    type: 'user',
+    session_id: '',
+    message: {
+      role: 'user',
+      content: [{ type: 'text', text: 'Answering your earlier question "Reload replay test?": Yes' }],
+    },
+    parent_tool_use_id: null,
+  };
+  const result = session.handleClientFrame(conn, JSON.stringify(userFrame));
+  assert.deepEqual(result, { status: 'accepted' });
+  assert.equal(writtenToWorker.length, 1);
+  const written = JSON.parse(writtenToWorker[0]);
+  assert.equal(written.type, 'control_response');
+  assert.equal(written.response.request_id, 'q1');
+  assert.equal(written.response.response.behavior, 'allow');
+  assert.deepEqual(written.response.response.updatedInput.answers, { 'Reload replay test?': 'Yes' });
+  assert.equal(written.response.response.toolUseID, 'call-q');
+  assert.equal(session.pendingViews().length, 0);
+  assert.ok(writes.some((message) => message.type === 'pending_resolved' && message.outcome === 'answered'));
+  const cancelFrames = writes
+    .filter((message) => message.type === 'frame')
+    .map((message) => JSON.parse(message.frame))
+    .filter((frame) => frame.type === 'control_cancel_request' && frame.request_id === 'q1');
+  assert.ok(cancelFrames.length >= 1);
+  assert.ok(logLines.some((line) => /replayed_question_answer /.test(line) && line.includes('request=q1')));
+});
+
+test('replayed multi-question answer text maps structured answers', () => {
+  const { session, conn, writtenToWorker } = makeCaptureSession();
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'q2',
+    request: {
+      subtype: 'can_use_tool',
+      tool_name: 'AskUserQuestion',
+      tool_use_id: 'call-q2',
+      input: {
+        questions: [
+          { question: 'Color?', multiSelect: false, options: [{ label: 'Red' }, { label: 'Blue' }] },
+          { question: 'Toppings?', multiSelect: true, options: [{ label: 'A' }, { label: 'B' }, { label: 'C' }] },
+        ],
+      },
+    },
+  }));
+  const userFrame = {
+    type: 'user',
+    message: {
+      role: 'user',
+      content: [{ type: 'text', text: 'Answering your earlier questions: - "Color?": Blue - "Toppings?": A,C' }],
+    },
+  };
+  const result = session.handleClientFrame(conn, JSON.stringify(userFrame));
+  assert.deepEqual(result, { status: 'accepted' });
+  const written = JSON.parse(writtenToWorker[0]);
+  assert.deepEqual(written.response.response.updatedInput.answers, { 'Color?': 'Blue', 'Toppings?': ['A', 'C'] });
+});
+
+test('late replayed question answer text is ignored after prompt resolution', () => {
+  const { session, conn, writtenToWorker, logLines } = makeCaptureSession();
+  session.handleWorkerLine(JSON.stringify({
+    type: 'control_request',
+    request_id: 'q3',
+    request: {
+      subtype: 'can_use_tool',
+      tool_name: 'AskUserQuestion',
+      tool_use_id: 'call-q3',
+      input: {
+        questions: [{ question: 'Reload?', multiSelect: false, options: [{ label: 'Yes' }, { label: 'No' }] }],
+      },
+    },
+  }));
+  const answer = {
+    type: 'control_response',
+    response: {
+      subtype: 'success',
+      request_id: 'q3',
+      response: {
+        behavior: 'allow',
+        updatedInput: { questions: [{ question: 'Reload?' }], answers: { 'Reload?': 'Yes' } },
+        toolUseID: 'call-q3',
+      },
+    },
+  };
+  assert.deepEqual(session.handleClientControlResponse(conn, JSON.stringify(answer), answer), { status: 'accepted' });
+  writtenToWorker.length = 0;
+  const userFrame = {
+    type: 'user',
+    message: {
+      role: 'user',
+      content: [{ type: 'text', text: 'Answering your earlier question "Reload?": Yes' }],
+    },
+  };
+  const result = session.handleClientFrame(conn, JSON.stringify(userFrame));
+  assert.deepEqual(result, { status: 'ignored' });
+  assert.equal(writtenToWorker.length, 0);
+  assert.ok(logLines.some((line) => /replayed_question_answer_ignored /.test(line)));
+});
+
 test('worker write failure leaves the prompt pending and does not broadcast resolution', () => {
   const { session, conn, writes, writtenToWorker, logLines } = makeCaptureSession();
   session.handleWorkerLine(JSON.stringify({
