@@ -164,6 +164,7 @@
     <button id="backBtn" class="back-btn hidden" type="button" aria-label="Back to sessions">Back</button>
     <h1 id="title">Claude Session Bridge</h1>
     <span id="statusDot" class="status" title="Connection status"></span>
+    <button id="hideBtn" class="back-btn hidden" type="button" aria-label="Hide this session from the web UI">Hide</button>
   </div>
   <div id="banner" class="banner hidden"></div>
 
@@ -248,6 +249,7 @@
       node.classList.toggle('hidden', key !== name);
     }
     el('backBtn').classList.toggle('hidden', name !== 'detail');
+    el('hideBtn').classList.toggle('hidden', name !== 'detail');
     if (name !== 'detail') el('title').textContent = 'Claude Session Bridge';
   }
 
@@ -363,6 +365,35 @@
     resetDetailState();
     renderSessions();
     refreshSessions();
+  }
+
+  async function hideSession() {
+    const sessionId = state.selectedId;
+    if (!sessionId || state.busy) return;
+    const confirmed = window.confirm('Hide this session from the web UI? Use /bgs on in VS Code to show it again.');
+    if (!confirmed) return;
+    state.busy = true;
+    showBanner('', false);
+    try {
+      await api('/api/sessions/' + encodeURIComponent(sessionId) + '/hide', { method: 'POST', body: {} });
+      state.busy = false;
+      state.selectedId = null;
+      resetDetailState();
+      showView('sessions');
+      showTransientNotice('Session hidden from the web UI. Use /bgs on in VS Code to show it again.');
+      await refreshSessions();
+    } catch (err) {
+      state.busy = false;
+      if (err.status === 404) {
+        state.selectedId = null;
+        resetDetailState();
+        showView('sessions');
+        showTransientNotice('Session hidden from the web UI. Use /bgs on in VS Code to show it again.');
+        await refreshSessions();
+      } else {
+        showBanner(err.message, true);
+      }
+    }
   }
 
   function addTextBlock(parent, className, text) {
@@ -781,6 +812,7 @@
   }
 
   el('backBtn').addEventListener('click', backToSessions);
+  el('hideBtn').addEventListener('click', hideSession);
   el('composer').addEventListener('submit', sendMessage);
   el('messageInput').addEventListener('input', (event) => {
     const node = event.target;

@@ -108,7 +108,7 @@ async function waitUntil(predicate, label) {
 
 function makeDom() {
   const ids = [
-    'backBtn', 'title', 'statusDot', 'banner', 'sessionsView', 'detailView',
+    'backBtn', 'hideBtn', 'title', 'statusDot', 'banner', 'sessionsView', 'detailView',
     'sessionList', 'pendingArea', 'messages', 'composerHint', 'composer',
     'messageInput', 'sendBtn',
   ];
@@ -358,4 +358,112 @@ test('switching sessions resets seen pending prompt ids so the prompt scrolls ag
   await waitUntil(() => elements.pendingArea.children.length === 1, 'session A pending card again');
   assert.ok(scrollCalls.length > scrollsAfterFirstPending, 'returning to session A must scroll to its pending prompt again');
   assert.deepEqual(scrollCalls.at(-1), [0, 1000]);
+});
+
+test('hide button confirms, posts hide, returns to list, and shows the notice', async () => {
+  const { elements, document, window } = makeDom();
+  const requests = [];
+  let sessions = [{ id: 'A', title: 'Session A', alive: true, pendingCount: 0 }];
+  const detail = detailFor('A', 'A-msg');
+  const fetchStub = async (url, options = {}) => {
+    requests.push({ url, method: options.method || 'GET', body: options.body });
+    if (url === '/api/sessions') return jsonResponse(200, { sessions });
+    if (url.startsWith('/api/sessions/A?')) return jsonResponse(200, detail);
+    if (url === '/api/sessions/A/hide' && options.method === 'POST') {
+      sessions = [];
+      return jsonResponse(200, { ok: true });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  window.confirm = () => true;
+  const context = {
+    document,
+    window,
+    fetch: fetchStub,
+    setInterval: () => 0,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+  };
+  vm.createContext(context);
+  vm.runInContext(scriptSource, context);
+
+  await waitUntil(
+    () => elements.sessionList.children.length === 1 && elements.sessionList.children[0].tagName === 'BUTTON',
+    'session card',
+  );
+  assert.equal(elements.hideBtn.classList.contains('hidden'), true);
+  elements.sessionList.children[0].click();
+  await waitUntil(() => collectText(elements.messages).includes('A-msg'), 'session detail');
+  assert.equal(elements.hideBtn.classList.contains('hidden'), false);
+
+  elements.hideBtn.click();
+  await waitUntil(() => elements.detailView.classList.contains('hidden'), 'detail hidden after hide');
+  assert.ok(requests.some((r) => r.url === '/api/sessions/A/hide' && r.method === 'POST' && r.body === '{}'));
+  assert.equal(elements.sessionsView.classList.contains('hidden'), false);
+  await waitUntil(
+    () => !elements.sessionList.children.some((child) => child.tagName === 'BUTTON'),
+    'session removed from list',
+  );
+  assert.ok(elements.banner.textContent.includes('Session hidden from the web UI'));
+});
+
+test('hide button does nothing when confirm is declined and keeps detail on server error', async () => {
+  const { elements, document, window } = makeDom();
+  const requests = [];
+  let hideStatus = 500;
+  const fetchStub = async (url, options = {}) => {
+    if (options.method === 'POST') requests.push(url);
+    if (url === '/api/sessions') {
+      return jsonResponse(200, { sessions: [{ id: 'A', title: 'Session A', alive: true, pendingCount: 0 }] });
+    }
+    if (url.startsWith('/api/sessions/A?')) return jsonResponse(200, detailFor('A', 'A-msg'));
+    if (url === '/api/sessions/A/hide') {
+      return jsonResponse(hideStatus, hideStatus === 200 ? { ok: true } : { error: 'internal server error' });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  let confirmResult = false;
+  window.confirm = () => confirmResult;
+  const context = {
+    document,
+    window,
+    fetch: fetchStub,
+    setInterval: () => 0,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+  };
+  vm.createContext(context);
+  vm.runInContext(scriptSource, context);
+
+  await waitUntil(
+    () => elements.sessionList.children.length === 1 && elements.sessionList.children[0].tagName === 'BUTTON',
+    'session card',
+  );
+  elements.sessionList.children[0].click();
+  await waitUntil(() => collectText(elements.messages).includes('A-msg'), 'session detail');
+
+  elements.hideBtn.click();
+  await tick();
+  assert.equal(requests.length, 0, 'declined confirm must not call the API');
+  assert.equal(elements.detailView.classList.contains('hidden'), false);
+
+  confirmResult = true;
+  elements.hideBtn.click();
+  await waitUntil(() => elements.banner.textContent.includes('internal server error'), 'error banner');
+  assert.equal(elements.detailView.classList.contains('hidden'), false);
+  assert.equal(requests.length, 1);
+
+  hideStatus = 404;
+  elements.hideBtn.click();
+  await waitUntil(() => elements.detailView.classList.contains('hidden'), 'detail hidden on 404');
+  assert.equal(elements.sessionsView.classList.contains('hidden'), false);
+  assert.ok(elements.banner.textContent.includes('Session hidden from the web UI'));
+
+  // busy flag must be released so a later action can proceed
+  hideStatus = 200;
+  elements.sessionList.children[0].click();
+  await waitUntil(() => collectText(elements.messages).includes('A-msg'), 'session detail again');
+  elements.hideBtn.click();
+  await waitUntil(() => elements.detailView.classList.contains('hidden'), 'detail hidden on success');
+  assert.equal(requests.length, 3);
 });
