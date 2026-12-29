@@ -159,8 +159,8 @@ Spec 1/3).
 
 ## Spec 3 — `/bgs` visibility command
 
-**Covers:** FR-10, FR-5.7 (server-side hiding), visibility parts of FR-2.4 and
-FR-4.4; parts of FR-1/FR-9.
+**Covers:** FR-10 (including FR-10.7 `/bgs status`), FR-5.7 (server-side hiding),
+visibility parts of FR-2.4 and FR-4.4; parts of FR-1/FR-9.
 
 **Goal:** Implement the bridge-specific `/bgs` command typed in the VS Code chat to
 toggle per-session visibility in the self-hosted web UI, without changing worker
@@ -173,9 +173,12 @@ session metadata from Spec 1/2.
 - [ ] Inject `bgs` into the extension-facing `initialize` command list response without
   duplicating or shadowing built-in commands and tolerating command-list shape
   changes; leave original `/bg` untouched.
-- [ ] Intercept `/bgs`, `/bgs on`, `/bgs off` user frames in the wrapper/daemon before they
-  reach the worker/model; return clear status feedback visible in the VS Code chat
-  (verify real extension rendering; choose synthetic frame vs client-visible notice).
+- [ ] Intercept `/bgs`, `/bgs on`, `/bgs off`, `/bgs status` user frames in the
+  wrapper/daemon before they reach the worker/model; return clear status feedback
+  visible in the VS Code chat (verify real extension rendering; choose synthetic frame
+  vs client-visible notice).
+- [ ] `/bgs status` reports current `bgsVisible` state without changing it, using the
+  same extension-chat feedback mechanism.
 - [ ] Per-session `bgsVisible` state, default hidden; toggle/idempotent `on`/`off`;
   repeated enter/exit works.
 - [ ] Enter (`on`): session appears in web UI/API and becomes readable, answerable, and

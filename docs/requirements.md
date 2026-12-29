@@ -334,6 +334,10 @@ final review.
   subject to FR-4.
 - FR-10.6 `/bgs` must not move the session into the built-in Claude Code background
   session system, invoke `claude attach`, or trigger `session_held_by_background`.
+- FR-10.7 `/bgs status` must report the current session's web UI visibility state
+  (visible/hidden) in the extension chat without changing it and without forwarding
+  the frame to the worker or model. It is intercepted alongside `/bgs`, `/bgs on`,
+  and `/bgs off` and uses the same extension-chat feedback mechanism.
 
 ## 8. Non-functional requirements
 
@@ -453,7 +457,8 @@ code remains in its existing paths as existing assets for Spec 1–4.
   readable, answerable, and messagable from the web UI; after `/bgs off` it disappears
   from web UI/API while the worker, transcript, extension conversation, and any pending
   prompts remain intact; re-entering `/bgs` restores web UI visibility and replays an
-  unresolved pending prompt if one exists.
+  unresolved pending prompt if one exists; `/bgs status` reports the current visibility
+  state without changing it.
 - AC-10: Web UI scope stays limited to session list/history, permission/`AskUserQuestion`
   answering, and message exchange; no model/provider selection or configuration.
 
