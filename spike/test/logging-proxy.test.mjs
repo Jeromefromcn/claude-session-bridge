@@ -150,6 +150,49 @@ test('proxy propagates the child exit code', async () => {
   assert.equal(end.exit_code, 7);
 });
 
+test('proxy creates capture dir 0700 and capture file 0600', async () => {
+  const root = makeTempDir();
+  const captureDir = path.join(root, 'captures');
+  const input = JSON.stringify({ type: 'user', message: { role: 'user', content: 'perm' } }) + '\n';
+  const result = await run(process.execPath, [proxyPath, fakeClaudePath], {
+    input,
+    env: { ...process.env, CSB_CAPTURE_DIR: captureDir },
+  });
+  assert.equal(result.code, 0);
+  assert.equal(fs.statSync(captureDir).mode & 0o777, 0o700);
+  const files = fs.readdirSync(captureDir).filter((name) => name.endsWith('.ndjson'));
+  assert.equal(files.length, 1);
+  assert.equal(fs.statSync(path.join(captureDir, files[0])).mode & 0o777, 0o600);
+});
+
+test('proxy caps capture size with one final marker while forwarding continues', async () => {
+  const captureDir = makeTempDir();
+  const lines = [];
+  for (let i = 0; i < 60; i += 1) {
+    const content = i === 0
+      ? 'cap-frame-0 Authorization: Bearer cap-secret-123'
+      : `cap-frame-${i}`;
+    lines.push(JSON.stringify({ type: 'user', message: { role: 'user', content } }));
+  }
+  const input = `${lines.join('\n')}\n`;
+  const result = await run(process.execPath, [proxyPath, fakeClaudePath], {
+    input,
+    env: { ...process.env, CSB_CAPTURE_DIR: captureDir, CSB_CAPTURE_MAX_BYTES: '1200' },
+  });
+  assert.equal(result.code, 0);
+  const echoed = result.stdout.trim().split('\n').map((line) => JSON.parse(line))
+    .filter((frame) => frame.type === 'echo');
+  assert.equal(echoed.length, 60, 'forwarding continues after cap');
+
+  const { raw, records } = readCaptureLog(captureDir);
+  assert.ok(Buffer.byteLength(raw) < 4000, 'capture stays bounded');
+  assert.ok(!raw.includes('cap-secret-123'), 'secrets stay redacted under cap');
+  const markers = records.filter((record) => record.kind === 'capture_truncated');
+  assert.equal(markers.length, 1, 'exactly one truncation marker');
+  assert.equal(records.at(-1).kind, 'capture_truncated', 'marker is last record');
+  assert.equal(markers[0].limit_bytes, 1200);
+});
+
 test('proxy truncates oversized frames in logs without altering stdout', async () => {
   const captureDir = makeTempDir();
   const huge = 'x'.repeat(300_000);

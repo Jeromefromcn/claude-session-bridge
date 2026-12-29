@@ -10,6 +10,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 
 const MAX_LINE_LOG_BYTES = 256 * 1024;
+const DEFAULT_CAPTURE_MAX_BYTES = 16 * 1024 * 1024;
 const MAX_PREVIEW_STRING = 800;
 const MAX_ARRAY_ITEMS = 30;
 const MAX_OBJECT_KEYS = 80;
@@ -27,6 +28,17 @@ if (!realBinary) {
 const captureDir = process.env.CSB_CAPTURE_DIR ||
   path.join(os.homedir(), '.local', 'state', 'claude-session-bridge', 'captures');
 
+function getCaptureMaxBytes(env = process.env) {
+  const raw = env.CSB_CAPTURE_MAX_BYTES;
+  if (typeof raw !== 'string' || raw.trim() === '') return DEFAULT_CAPTURE_MAX_BYTES;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : DEFAULT_CAPTURE_MAX_BYTES;
+}
+
+const captureMaxBytes = getCaptureMaxBytes(process.env);
+let captureBytes = 0;
+let captureFull = false;
+
 let logFd = -1;
 try {
   fs.mkdirSync(captureDir, { recursive: true, mode: 0o700 });
@@ -38,9 +50,22 @@ try {
 }
 
 function writeLog(record) {
-  if (logFd < 0) return;
+  if (logFd < 0 || captureFull) return;
   try {
-    fs.writeSync(logFd, JSON.stringify(record) + '\n');
+    const line = JSON.stringify(record) + '\n';
+    const bytes = Buffer.byteLength(line, 'utf8');
+    if (captureBytes > 0 && captureBytes + bytes > captureMaxBytes) {
+      captureFull = true;
+      const marker = `${JSON.stringify({
+        ts: new Date().toISOString(),
+        kind: 'capture_truncated',
+        limit_bytes: captureMaxBytes,
+      })}\n`;
+      fs.writeSync(logFd, marker);
+      return;
+    }
+    fs.writeSync(logFd, line);
+    captureBytes += bytes;
   } catch {
     // Logging must never break the proxied stream.
   }
