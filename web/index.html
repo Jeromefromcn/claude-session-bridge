@@ -85,12 +85,6 @@
   .muted { color: var(--muted); }
   .small { font-size: 12px; }
   .button-row { display: flex; gap: 8px; flex-wrap: wrap; }
-  .login { padding: 28px 18px; display: flex; flex-direction: column; gap: 12px; }
-  .login h2 { margin: 0; font-size: 20px; }
-  .login input {
-    width: 100%; padding: 12px; border-radius: 10px;
-    border: 1px solid var(--border); background: var(--surface);
-  }
   .banner {
     margin: 8px 14px 0; padding: 10px 12px; border-radius: 10px;
     background: var(--warn-bg); color: var(--warn); font-size: 13px;
@@ -116,6 +110,7 @@
     display: flex; flex-direction: column; gap: 10px;
     flex: 1;
   }
+  .load-earlier { align-self: stretch; min-height: 44px; background: var(--surface); color: var(--accent); font-weight: 600; }
   .empty { padding: 24px 14px; text-align: center; color: var(--muted); }
   .msg { max-width: 92%; border-radius: var(--radius); padding: 9px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .msg.user { align-self: flex-end; background: var(--user-bg); color: var(--user-text); }
@@ -125,6 +120,7 @@
     background: var(--surface-2); border-radius: 8px; padding: 5px 8px;
     white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted);
   }
+  .msg .truncation-marker { margin-top: 4px; color: var(--muted); font-size: 12px; }
   .pending { padding: 10px 14px 0; display: flex; flex-direction: column; gap: 10px; }
   .prompt-card {
     background: var(--surface);
@@ -144,6 +140,7 @@
   .question .options { display: flex; flex-wrap: wrap; gap: 8px; }
   .option-btn.selected { background: var(--accent); color: var(--accent-text); border-color: transparent; }
   .option-btn { min-height: 40px; padding: 8px 12px; }
+  .composer-hint { padding: 6px 14px 0; color: var(--muted); font-size: 12px; }
   .composer {
     position: sticky; bottom: 0; z-index: 4;
     display: flex; gap: 8px; align-items: flex-end;
@@ -170,15 +167,6 @@
   </div>
   <div id="banner" class="banner hidden"></div>
 
-  <section id="loginView" class="login hidden">
-    <h2>Enter access token</h2>
-    <p class="muted small">Use the local token from the daemon's web-token file (or CSB_WEB_TOKEN).</p>
-    <form id="loginForm">
-      <input id="tokenInput" type="password" autocomplete="current-password" placeholder="Access token" required>
-      <div style="margin-top:10px"><button class="primary" type="submit" style="width:100%">Connect</button></div>
-    </form>
-  </section>
-
   <section id="sessionsView" class="hidden">
     <div id="sessionList" class="session-list"></div>
   </section>
@@ -186,6 +174,7 @@
   <section id="detailView" class="detail hidden">
     <div id="pendingArea" class="pending"></div>
     <div id="messages" class="messages"></div>
+    <div id="composerHint" class="composer-hint hidden">Session worker is not running</div>
     <form id="composer" class="composer">
       <textarea id="messageInput" rows="1" placeholder="Message Claude..."></textarea>
       <button class="primary" type="submit" id="sendBtn">Send</button>
@@ -197,23 +186,28 @@
 (function () {
   'use strict';
 
-  const TOKEN_KEY = 'csb_token';
   const POLL_MS = 1500;
+  const HISTORY_PAGE_SIZE = 50;
 
   const state = {
-    token: localStorage.getItem(TOKEN_KEY) || '',
     sessions: [],
+    sessionsLoaded: false,
     selectedId: null,
     detail: null,
+    latestMessages: [],
+    loadedOlder: [],
+    olderCursor: null,
+    historySource: null,
     questionSelections: {},
     lastDetailSignature: '',
-    error: '',
+    transientNotice: '',
+    noticeTimer: null,
     busy: false,
+    loadingOlder: false,
   };
 
   const el = (id) => document.getElementById(id);
   const views = {
-    login: el('loginView'),
     sessions: el('sessionsView'),
     detail: el('detailView'),
   };
@@ -228,6 +222,18 @@
     banner.textContent = message;
     banner.classList.toggle('error', Boolean(isError));
     banner.classList.remove('hidden');
+  }
+
+  function showTransientNotice(message) {
+    state.transientNotice = message;
+    showBanner(message, false);
+    if (state.noticeTimer) clearTimeout(state.noticeTimer);
+    state.noticeTimer = setTimeout(() => {
+      if (state.transientNotice === message) {
+        state.transientNotice = '';
+        showBanner('', false);
+      }
+    }, 4000);
   }
 
   function setStatus(online) {
@@ -246,7 +252,7 @@
 
   async function api(path, options) {
     const opts = options || {};
-    const headers = Object.assign({ Authorization: 'Bearer ' + state.token }, opts.headers || {});
+    const headers = Object.assign({}, opts.headers || {});
     if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
     const response = await fetch(path, {
       method: opts.method || 'GET',
@@ -255,11 +261,6 @@
     });
     let data = null;
     try { data = await response.json(); } catch (err) { data = null; }
-    if (response.status === 401) {
-      state.token = '';
-      localStorage.removeItem(TOKEN_KEY);
-      throw Object.assign(new Error('Unauthorized token'), { unauthorized: true });
-    }
     if (!response.ok) {
       const error = new Error((data && data.error) || ('Request failed: ' + response.status));
       error.status = response.status;
@@ -270,13 +271,6 @@
 
   function clearNode(node) {
     while (node.firstChild) node.removeChild(node.firstChild);
-  }
-
-  function renderLogin() {
-    showView('login');
-    el('title').textContent = 'Claude Session Bridge';
-    setStatus(null);
-    setTimeout(() => el('tokenInput').focus(), 50);
   }
 
   function shortId(id) {
@@ -292,6 +286,13 @@
     el('title').textContent = 'Sessions';
     const list = el('sessionList');
     clearNode(list);
+    if (!state.sessionsLoaded) {
+      const loading = document.createElement('div');
+      loading.className = 'empty muted';
+      loading.textContent = 'Loading sessions…';
+      list.appendChild(loading);
+      return;
+    }
     if (!state.sessions.length) {
       const empty = document.createElement('div');
       empty.className = 'empty';
@@ -328,11 +329,20 @@
     }
   }
 
-  async function selectSession(id) {
-    state.selectedId = id;
+  function resetDetailState() {
     state.detail = null;
-    state.lastDetailSignature = '';
+    state.latestMessages = [];
+    state.loadedOlder = [];
+    state.olderCursor = null;
+    state.historySource = null;
     state.questionSelections = {};
+    state.lastDetailSignature = '';
+    state.loadingOlder = false;
+  }
+
+  async function selectSession(id) {
+    resetDetailState();
+    state.selectedId = id;
     showView('detail');
     el('title').textContent = shortId(id);
     await refreshDetail();
@@ -340,8 +350,7 @@
 
   function backToSessions() {
     state.selectedId = null;
-    state.detail = null;
-    state.lastDetailSignature = '';
+    resetDetailState();
     renderSessions();
     refreshSessions();
   }
@@ -353,9 +362,32 @@
     parent.appendChild(div);
   }
 
-  function renderHistory(messages) {
+  function mergeMessages(older, latest) {
+    const byId = new Map();
+    const order = [];
+    for (const message of [...older, ...latest]) {
+      if (!message) continue;
+      const id = message.id || ((message.role || '') + ':' + (message.timestamp || '') + ':' + (message.text || ''));
+      if (!byId.has(id)) order.push(id);
+      byId.set(id, message);
+    }
+    return order.map((id) => byId.get(id));
+  }
+
+  function renderHistory() {
     const container = el('messages');
     clearNode(container);
+    if (state.olderCursor) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.id = 'loadEarlierBtn';
+      button.className = 'load-earlier';
+      button.textContent = state.loadingOlder ? 'Loading…' : 'Load earlier';
+      button.disabled = state.loadingOlder;
+      button.addEventListener('click', loadEarlier);
+      container.appendChild(button);
+    }
+    const messages = mergeMessages(state.loadedOlder, state.latestMessages);
     if (!messages.length) {
       addTextBlock(container, 'empty', 'No messages yet.');
       return;
@@ -368,13 +400,85 @@
         text.textContent = message.text;
         bubble.appendChild(text);
       }
+      if (message.truncated) {
+        addTextBlock(bubble, 'truncation-marker', '… (truncated)');
+      }
       for (const tool of message.tools || []) {
         const toolNode = document.createElement('div');
         toolNode.className = 'tool';
         toolNode.textContent = 'tool: ' + tool.name + (tool.inputPreview ? ' ' + tool.inputPreview : '');
         bubble.appendChild(toolNode);
       }
+      if (message.toolsTruncated) {
+        const more = Math.max(0, (message.toolsTotal || 0) - (message.tools || []).length);
+        addTextBlock(bubble, 'truncation-marker', '+' + more + ' more tools');
+      }
       container.appendChild(bubble);
+    }
+  }
+
+  function updateLoadEarlierButton() {
+    const button = el('loadEarlierBtn');
+    if (!button) return;
+    button.disabled = state.loadingOlder;
+    button.textContent = state.loadingOlder ? 'Loading…' : 'Load earlier';
+  }
+
+  function nearBottom() {
+    return window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
+  }
+
+  function scrollToBottom() {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+  }
+
+  async function loadEarlier() {
+    if (!state.selectedId || !state.olderCursor || state.loadingOlder) return;
+    const sessionId = state.selectedId;
+    const cursor = state.olderCursor;
+    state.loadingOlder = true;
+    updateLoadEarlierButton();
+    try {
+      const data = await api(
+        '/api/sessions/' + encodeURIComponent(sessionId)
+        + '?history_limit=' + HISTORY_PAGE_SIZE
+        + '&history_before=' + encodeURIComponent(cursor),
+      );
+      if (state.selectedId !== sessionId) return;
+      const source = (data.history && data.history.source) || null;
+      if (source !== state.historySource) {
+        state.loadedOlder = [];
+        state.olderCursor = null;
+        state.historySource = source;
+        state.latestMessages = (data.history && data.history.messages) || [];
+        state.olderCursor = (data.history && data.history.nextCursor) || null;
+        state.lastDetailSignature = '';
+        renderDetail();
+        return;
+      }
+      const beforeHeight = document.documentElement.scrollHeight;
+      const beforeTop = window.scrollY;
+      const olderPage = (data.history && data.history.messages) || [];
+      state.loadedOlder = [...olderPage, ...state.loadedOlder];
+      state.olderCursor = (data.history && data.history.nextCursor) || null;
+      state.lastDetailSignature = '';
+      renderDetail();
+      const afterHeight = document.documentElement.scrollHeight;
+      window.scrollTo(0, beforeTop + (afterHeight - beforeHeight));
+    } catch (err) {
+      if (err.status === 404) {
+        state.selectedId = null;
+        resetDetailState();
+        await refreshSessions();
+      } else if (err.status === 400) {
+        await refreshDetail();
+      } else {
+        setStatus(false);
+        showBanner(err.message, true);
+      }
+    } finally {
+      state.loadingOlder = false;
+      updateLoadEarlierButton();
     }
   }
 
@@ -425,6 +529,7 @@
           btn.type = 'button';
           btn.className = 'option-btn';
           btn.textContent = label;
+          btn.disabled = state.busy;
           const isSelected = () => {
             const current = state.questionSelections[questionKey(prompt.request_id, qi)];
             return question.multiSelect ? Array.isArray(current) && current.includes(label) : current === label;
@@ -511,29 +616,43 @@
     for (const prompt of detail.pending || []) {
       pendingArea.appendChild(renderPromptCard(prompt));
     }
-    renderHistory(detail.history?.messages || []);
-    const sendBtn = el('sendBtn');
-    sendBtn.disabled = !detail.session.alive || state.busy;
-    el('messageInput').disabled = !detail.session.alive;
+    renderHistory();
+    const alive = Boolean(detail.session.alive);
+    el('sendBtn').disabled = !alive || state.busy;
+    el('messageInput').disabled = !alive;
+    el('composerHint').classList.toggle('hidden', alive);
+  }
+
+  function clearSelectionsFor(requestId) {
+    const prefix = requestId + '::';
+    for (const key of Object.keys(state.questionSelections)) {
+      if (key.startsWith(prefix)) delete state.questionSelections[key];
+    }
   }
 
   async function respondToPrompt(requestId, payload) {
     if (!state.selectedId || state.busy) return;
     state.busy = true;
     showBanner('', false);
+    state.lastDetailSignature = '';
+    renderDetail();
+    let conflict = false;
     try {
       await api('/api/sessions/' + encodeURIComponent(state.selectedId) + '/respond', {
         method: 'POST',
         body: Object.assign({ request_id: requestId }, payload),
       });
-      for (const key of Object.keys(state.questionSelections)) {
-        if (key.startsWith(requestId + '::')) delete state.questionSelections[key];
-      }
+      clearSelectionsFor(requestId);
     } catch (err) {
-      if (!err.unauthorized) showBanner(err.message, true);
+      if (err.status === 409) conflict = true;
+      else showBanner(err.message, true);
     } finally {
       state.busy = false;
       await refreshDetail();
+    }
+    if (conflict) {
+      const stillPending = (state.detail && state.detail.pending || []).some((prompt) => prompt.request_id === requestId);
+      if (stillPending) showTransientNotice('Prompt was already resolved or is no longer available.');
     }
   }
 
@@ -544,6 +663,8 @@
     if (!text || !state.selectedId || state.busy) return;
     state.busy = true;
     showBanner('', false);
+    state.lastDetailSignature = '';
+    renderDetail();
     try {
       await api('/api/sessions/' + encodeURIComponent(state.selectedId) + '/messages', {
         method: 'POST',
@@ -552,7 +673,7 @@
       input.value = '';
       input.style.height = 'auto';
     } catch (err) {
-      if (!err.unauthorized) showBanner(err.message, true);
+      showBanner(err.message, true);
     } finally {
       state.busy = false;
       await refreshDetail();
@@ -561,52 +682,72 @@
   }
 
   async function refreshSessions() {
-    if (!state.token) return;
     try {
       const data = await api('/api/sessions');
       state.sessions = data.sessions || [];
+      state.sessionsLoaded = true;
       setStatus(true);
-      showBanner('', false);
+      if (!state.transientNotice) showBanner('', false);
       if (!state.selectedId) renderSessions();
     } catch (err) {
       setStatus(false);
-      if (err.unauthorized) {
-        renderLogin();
-      } else {
-        showBanner(err.message, true);
-      }
+      showBanner(err.message, true);
+    }
+  }
+
+  function pruneQuestionSelections(pending) {
+    const active = new Set((pending || []).map((prompt) => prompt.request_id));
+    for (const key of Object.keys(state.questionSelections)) {
+      const splitAt = key.lastIndexOf('::');
+      const requestId = splitAt >= 0 ? key.slice(0, splitAt) : key;
+      if (!active.has(requestId)) delete state.questionSelections[key];
     }
   }
 
   async function refreshDetail() {
-    if (!state.token || !state.selectedId) return;
+    if (!state.selectedId) return;
+    const sessionId = state.selectedId;
     try {
-      const data = await api('/api/sessions/' + encodeURIComponent(state.selectedId));
+      const data = await api('/api/sessions/' + encodeURIComponent(sessionId) + '?history_limit=' + HISTORY_PAGE_SIZE);
+      if (state.selectedId !== sessionId) return;
+      const source = (data.history && data.history.source) || null;
+      if (state.historySource !== null && source !== state.historySource) {
+        state.loadedOlder = [];
+        state.olderCursor = null;
+      }
       state.detail = data;
+      state.historySource = source;
+      state.latestMessages = (data.history && data.history.messages) || [];
+      if (state.loadedOlder.length === 0) {
+        state.olderCursor = (data.history && data.history.nextCursor) || null;
+      }
+      pruneQuestionSelections(data.pending);
       setStatus(true);
-      const messages = el('messages');
-      const nearBottom = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 120;
+      if (!state.transientNotice) showBanner('', false);
+      const displayed = mergeMessages(state.loadedOlder, state.latestMessages);
       const signature = JSON.stringify({
         pending: data.pending,
-        history: data.history,
+        messages: displayed,
+        olderCursor: state.olderCursor,
         alive: data.session.alive,
         title: data.session.title,
+        busy: state.busy,
       });
       if (signature !== state.lastDetailSignature) {
+        const wasNearBottom = nearBottom();
         state.lastDetailSignature = signature;
         renderDetail();
-        if (nearBottom) messages.scrollTop = messages.scrollHeight;
+        if (wasNearBottom) scrollToBottom();
       } else {
-        el('sendBtn').disabled = !data.session.alive || state.busy;
-        el('messageInput').disabled = !data.session.alive;
+        const alive = Boolean(data.session.alive);
+        el('sendBtn').disabled = !alive || state.busy;
+        el('messageInput').disabled = !alive;
+        el('composerHint').classList.toggle('hidden', alive);
       }
     } catch (err) {
-      if (err.unauthorized) {
-        renderLogin();
-      } else if (err.status === 404) {
+      if (err.status === 404) {
         state.selectedId = null;
-        state.detail = null;
-        state.lastDetailSignature = '';
+        resetDetailState();
         await refreshSessions();
       } else {
         setStatus(false);
@@ -616,24 +757,9 @@
   }
 
   async function poll() {
-    if (!state.token) return;
     await refreshSessions();
     if (state.selectedId) await refreshDetail();
   }
-
-  el('loginForm').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    state.token = el('tokenInput').value.trim();
-    if (!state.token) return;
-    localStorage.setItem(TOKEN_KEY, state.token);
-    el('tokenInput').value = '';
-    showBanner('', false);
-    await refreshSessions();
-    if (state.token) {
-      if (state.selectedId) showView('detail');
-      else showView('sessions');
-    }
-  });
 
   el('backBtn').addEventListener('click', backToSessions);
   el('composer').addEventListener('submit', sendMessage);
@@ -650,16 +776,10 @@
   });
 
   (async function start() {
+    showView('sessions');
+    renderSessions();
     setInterval(poll, POLL_MS);
-    if (!state.token) {
-      renderLogin();
-      return;
-    }
     await refreshSessions();
-    if (state.token) {
-      if (state.selectedId) showView('detail');
-      else showView('sessions');
-    }
   })();
 })();
 </script>
