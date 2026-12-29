@@ -17,3 +17,13 @@ test('web UI has no token/login code and includes pagination/truncation markers'
     assert.ok(html.includes(marker), `missing ${marker}`);
   }
 });
+
+test('pending prompt area is rendered between history and composer', () => {
+  const html = fs.readFileSync(htmlPath, 'utf8');
+  const messagesAt = html.indexOf('id="messages"');
+  const pendingAt = html.indexOf('id="pendingArea"');
+  const composerAt = html.indexOf('id="composer"');
+  assert.ok(messagesAt >= 0 && pendingAt >= 0 && composerAt >= 0);
+  assert.ok(messagesAt < pendingAt, 'pendingArea must come after messages');
+  assert.ok(pendingAt < composerAt, 'pendingArea must come before composer');
+});

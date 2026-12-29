@@ -172,8 +172,8 @@
   </section>
 
   <section id="detailView" class="detail hidden">
-    <div id="pendingArea" class="pending"></div>
     <div id="messages" class="messages"></div>
+    <div id="pendingArea" class="pending"></div>
     <div id="composerHint" class="composer-hint hidden">Session worker is not running</div>
     <form id="composer" class="composer">
       <textarea id="messageInput" rows="1" placeholder="Message Claude..."></textarea>
@@ -199,6 +199,7 @@
     olderCursor: null,
     historySource: null,
     questionSelections: {},
+    seenPendingIds: new Set(),
     lastDetailSignature: '',
     transientNotice: '',
     noticeTimer: null,
@@ -336,6 +337,7 @@
     state.olderCursor = null;
     state.historySource = null;
     state.questionSelections = {};
+    state.seenPendingIds = new Set();
     state.lastDetailSignature = '';
     state.loadingOlder = false;
     clearNode(el('pendingArea'));
@@ -619,16 +621,20 @@
     const detail = state.detail;
     if (!detail) return;
     el('title').textContent = detail.session.title || shortId(detail.session.id);
+    const pending = detail.pending || [];
+    const hasNewPending = pending.some((prompt) => !state.seenPendingIds.has(prompt.request_id));
     const pendingArea = el('pendingArea');
     clearNode(pendingArea);
-    for (const prompt of detail.pending || []) {
+    for (const prompt of pending) {
       pendingArea.appendChild(renderPromptCard(prompt));
     }
     renderHistory();
+    state.seenPendingIds = new Set(pending.map((prompt) => prompt.request_id));
     const alive = Boolean(detail.session.alive);
     el('sendBtn').disabled = !alive || state.busy;
     el('messageInput').disabled = !alive;
     el('composerHint').classList.toggle('hidden', alive);
+    if (hasNewPending && pending.length > 0) scrollToBottom();
   }
 
   function clearSelectionsFor(requestId) {

@@ -192,3 +192,54 @@ test('switching sessions clears the previous session DOM and composer draft befo
   await waitUntil(() => collectText(elements.messages).includes('B-msg'), 'session B detail');
   assert.equal(collectText(elements.messages).includes('A-msg'), false);
 });
+
+test('new pending prompt scrolls to the composer area once and resets on session switch', async () => {
+  const { elements, document, window } = makeDom();
+  const scrollCalls = [];
+  window.scrollTo = (...args) => scrollCalls.push(args);
+  let pollFn = null;
+  let withPending = false;
+  const fetchStub = async (url) => {
+    if (url === '/api/sessions') {
+      return jsonResponse(200, {
+        sessions: [{ id: 'A', title: 'Session A', alive: true, pendingCount: withPending ? 1 : 0 }],
+      });
+    }
+    if (url.startsWith('/api/sessions/A?')) {
+      const pending = withPending
+        ? [{ request_id: 'req-1', subtype: 'can_use_tool', tool_name: 'Write', description: '', input: {} }]
+        : [];
+      return jsonResponse(200, detailFor('A', 'A-msg', pending));
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  const context = {
+    document,
+    window,
+    fetch: fetchStub,
+    setInterval: (fn) => { pollFn = fn; return 0; },
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+  };
+  vm.createContext(context);
+  vm.runInContext(scriptSource, context);
+
+  await waitUntil(
+    () => elements.sessionList.children.length === 1 && elements.sessionList.children[0].tagName === 'BUTTON',
+    'session card',
+  );
+  elements.sessionList.children[0].click();
+  await waitUntil(() => collectText(elements.messages).includes('A-msg'), 'initial detail');
+  assert.equal(elements.pendingArea.children.length, 0);
+  assert.equal(scrollCalls.some((args) => args[0] === 0 && args[1] === 1000), false);
+
+  withPending = true;
+  await pollFn();
+  await waitUntil(() => elements.pendingArea.children.length === 1, 'pending card');
+  const scrollsAfterPending = scrollCalls.length;
+  assert.ok(scrollsAfterPending >= 1);
+  assert.deepEqual(scrollCalls.at(-1), [0, 1000]);
+
+  await pollFn();
+  assert.equal(scrollCalls.length, scrollsAfterPending, 'same pending prompt must not re-scroll');
+});
