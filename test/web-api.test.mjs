@@ -733,6 +733,124 @@ test('hidden sessions are omitted and all direct web routes return 404', async (
   assert.equal(after.data.pending.length, 0);
 });
 
+test('POST /api/sessions/:id/hide hides a visible session without touching worker or pending', async (t) => {
+  const daemon = await startDaemonWithWeb(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => client.kill());
+  await initializeClient(client, 'init-1');
+  await enableBgs(client);
+  await client.waitFor(
+    (frame) => frame.type === 'system' && frame.subtype === 'commands_changed',
+    5000,
+    'commands_changed after init',
+  );
+  const sessionId = (await apiFetch(daemon.webUrl, '/api/sessions')).data.sessions[0].id;
+
+  client.send(userFrame('perm please'));
+  const request = await client.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'can_use_tool' && frame.request?.tool_name === 'Write',
+    5000,
+    'permission request before hide',
+  );
+  const frameCountBefore = client.frames.length;
+
+  const hidden = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/hide`, { method: 'POST', body: {} });
+  assert.equal(hidden.status, 200);
+  assert.deepEqual(hidden.data, { ok: true });
+  await delay(80);
+  assert.equal(client.frames.length, frameCountBefore, 'hide must not emit extension frames');
+  assert.equal(readState(stateFile).some((item) => item.event === 'user_message' && /bgs/i.test(item.text || '')), false);
+  assert.match(fs.readFileSync(daemon.logPath, 'utf8'), /bgs_command .*client=web action=off visible=false/);
+
+  const list = await apiFetch(daemon.webUrl, '/api/sessions');
+  assert.equal(list.status, 200);
+  assert.deepEqual(list.data.sessions, []);
+  for (const [method, pathname, body] of [
+    ['GET', `/api/sessions/${sessionId}`, undefined],
+    ['POST', `/api/sessions/${sessionId}/messages`, { text: 'hi' }],
+    ['POST', `/api/sessions/${sessionId}/respond`, { request_id: request.request_id, decision: 'allow' }],
+    ['POST', `/api/sessions/${sessionId}/hide`, {}],
+  ]) {
+    const res = await apiFetch(daemon.webUrl, pathname, { method, body });
+    assert.equal(res.status, 404, `${method} ${pathname}`);
+    assert.deepEqual(res.data, { error: 'session not found' });
+  }
+
+  const status = await sendBgs(client, '/bgs status');
+  assert.equal(status.result, 'bgs: off — hidden from the web UI');
+
+  await sendBgs(client, '/bgs on');
+  const detail = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}`);
+  assert.equal(detail.status, 200);
+  assert.equal(detail.data.pending.length, 1);
+  assert.equal(detail.data.pending[0].request_id, request.request_id);
+  assert.equal(detail.data.session.alive, true);
+  const answered = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/respond`, {
+    method: 'POST',
+    body: { request_id: request.request_id, decision: 'allow' },
+  });
+  assert.equal(answered.status, 200);
+});
+
+test('POST hide validates method, content-type, JSON body, and hidden targets', async (t) => {
+  const daemon = await startDaemonWithWeb(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => client.kill());
+  await initializeClient(client, 'init-1');
+  await enableBgs(client);
+  const sessionId = (await apiFetch(daemon.webUrl, '/api/sessions')).data.sessions[0].id;
+
+  const wrongMethod = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/hide`);
+  assert.equal(wrongMethod.status, 405);
+
+  const wrongType = await rawRequest(daemon.webUrl, {
+    method: 'POST',
+    pathname: `/api/sessions/${sessionId}/hide`,
+    headers: { 'Content-Type': 'text/plain' },
+    body: '{}',
+  });
+  assert.equal(wrongType.status, 415);
+
+  const badJson = await rawRequest(daemon.webUrl, {
+    method: 'POST',
+    pathname: `/api/sessions/${sessionId}/hide`,
+    headers: { 'Content-Type': 'application/json' },
+    body: '{bad',
+  });
+  assert.equal(badJson.status, 400);
+  assert.deepEqual(badJson.data, { error: 'invalid JSON body' });
+
+  const unknown = await apiFetch(daemon.webUrl, '/api/sessions/does-not-exist/hide', { method: 'POST', body: {} });
+  assert.equal(unknown.status, 404);
+  assert.deepEqual(unknown.data, { error: 'session not found' });
+  assert.equal((await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}`)).status, 200, 'invalid hide attempts must not hide');
+});
+
+test('POST hide succeeds when the session worker is not running', async (t) => {
+  const daemon = await startDaemonWithWeb(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => client.kill());
+  await initializeClient(client, 'init-1');
+  await enableBgs(client);
+  const sessionId = (await apiFetch(daemon.webUrl, '/api/sessions')).data.sessions[0].id;
+
+  const workerStart = readState(stateFile).find((item) => item.event === 'start');
+  process.kill(workerStart.pid, 'SIGKILL');
+  await waitFor(async () => {
+    const res = await apiFetch(daemon.webUrl, '/api/sessions');
+    return res.status === 200 && res.data.sessions[0] && res.data.sessions[0].alive === false;
+  }, 5000, 'worker not alive');
+
+  const hidden = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/hide`, { method: 'POST', body: {} });
+  assert.equal(hidden.status, 200);
+  assert.deepEqual(hidden.data, { ok: true });
+  const list = await apiFetch(daemon.webUrl, '/api/sessions');
+  assert.deepEqual(list.data.sessions, []);
+});
+
 test('web-origin message text resembling /bgs is forwarded as a normal message', async (t) => {
   const daemon = await startDaemonWithWeb(t);
   const stateFile = path.join(daemon.dir, 'state.ndjson');

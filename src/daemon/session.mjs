@@ -593,15 +593,24 @@ export class Session {
     this.writeToWorker(raw);
   }
 
+  setBgsVisible(next, { client = 'unknown', action = next ? 'on' : 'off' } = {}) {
+    const previous = this.bgsVisible;
+    const visible = next === true;
+    if (visible !== previous) {
+      this.bgsVisible = visible;
+      this.updatedAt = Date.now();
+    }
+    this.daemon.log(`bgs_command session=${this.id} client=${client} action=${action} visible=${visible}`);
+    return { previous, visible, changed: visible !== previous };
+  }
+
   handleBgsCommand(conn, frame, command) {
     const previous = this.bgsVisible;
     let next = previous;
     if (command.kind === 'toggle') next = !previous;
     else if (command.kind === 'on') next = true;
     else if (command.kind === 'off') next = false;
-    this.bgsVisible = next;
-    if (next !== previous) this.updatedAt = Date.now();
-    this.daemon.log(`bgs_command session=${this.id} client=${conn.id} action=${command.kind} visible=${next}`);
+    this.setBgsVisible(next, { client: conn.id, action: command.kind });
     const frames = buildBgsFeedbackSequence({
       clientUuid: frame.uuid,
       sessionId: this.providerSessionId || '',

@@ -192,7 +192,7 @@ export class WebServer {
       return;
     }
 
-    const sessionMatch = pathname.match(/^\/api\/sessions\/([^/]+)(?:\/(messages|respond))?$/);
+    const sessionMatch = pathname.match(/^\/api\/sessions\/([^/]+)(?:\/(messages|respond|hide))?$/);
     if (sessionMatch) {
       let sessionId;
       try {
@@ -317,6 +317,17 @@ export class WebServer {
         } else {
           json(res, 409, { error: 'prompt was already resolved' });
         }
+        return;
+      }
+
+      if (action === 'hide' && req.method === 'POST') {
+        const body = await readBody(req);
+        try { JSON.parse(body || '{}'); } catch {
+          json(res, 400, { error: 'invalid JSON body' });
+          return;
+        }
+        session.setBgsVisible(false, { client: 'web', action: 'off' });
+        json(res, 200, { ok: true });
         return;
       }
 
