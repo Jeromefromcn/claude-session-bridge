@@ -15,8 +15,8 @@
 
 | Command | Result | Notes |
 |---|---|---|
-| `node --test test/*.test.mjs` | **PASS** — 108 tests, 108 pass, 0 fail (exit 0) | Formal suite, including new `test/redact.test.mjs`, `test/history.test.mjs`, `test/web-ui-static.test.mjs` and updated `test/web-api.test.mjs`. |
-| `npm test` | **PASS** — 114 tests, 114 pass, 0 fail (exit 0) | Formal suite plus `spike/test/*.test.mjs` (6). |
+| `node --test test/*.test.mjs` | **PASS** — 115 tests, 115 pass, 0 fail (exit 0) | Formal suite, including new `test/redact.test.mjs`, `test/history.test.mjs`, `test/web-ui-static.test.mjs`, `test/web-ui-behavior.test.mjs` and updated `test/web-api.test.mjs`. |
+| `npm test` | **PASS** — 121 tests, 121 pass, 0 fail (exit 0) | Formal suite plus `spike/test/*.test.mjs` (6). |
 | Inline UI script syntax | **PASS** | Extracted `<script>` from `web/index.html` compiled with `new Function` (syntax OK). |
 
 ### Covered automated scenarios
@@ -39,13 +39,24 @@
   events fallback and paging; truncation caps (4000-char text, 10 tools, `toolsTotal`/
   `toolsTruncated`, ≤160-char previews); invalid and source-mismatched cursors reject;
   title transcript fallback reads a bounded head slice; API `history_limit` validation
-  (`0`/`201`/`abc` → 400) and `history_before` paging/400.
+  (`0`/`201`/`abc` → 400) and `history_before` paging/400; oversized >4 MiB transcript
+  lines advance strictly past the scan budget without fixed-point cursors; scan-window
+  boundary aligned on a newline does not end history early; events-fallback pagination
+  works with a meta-only transcript present and rejects source-mismatched cursors.
 - **Pending/messaging regression** (`test/web-api.test.mjs`): permission allow/deny,
   structured `AskUserQuestion` answers, duplicate/canceled 409, canonical pending shape,
   message round-trip to attached extension client, invalid respond mapping.
 - **UI static checks** (`test/web-ui-static.test.mjs`): no login/token/localStorage/
   `Authorization`/`Bearer` strings; includes `Load earlier`, truncation markers and
   `history_before`/`toolsTotal`/`toolsTruncated`.
+- **UI behavior check** (`test/web-ui-behavior.test.mjs`, fake DOM): switching sessions
+  clears the previous session's message/pending DOM and composer draft before the new
+  detail response resolves.
+- **Response and dead-worker checks** (`test/web-api.test.mjs`): HTML response sets
+  strict CSP plus `no-store`/`nosniff`/`no-referrer`; killing the worker makes
+  `POST .../messages` return `409 {"error":"session worker is not running"}`; a 5000-char
+  transcript message is truncated to 4000 with `truncated:true` through the HTTP detail
+  route.
 
 ## Manual verification (loopback API with fake worker)
 
@@ -90,7 +101,8 @@ curl -s "http://127.0.0.1:<port>/api/sessions/<id>?history_limit=50&history_befo
 
 - **Browser / phone-viewport UI interactions were not performed.** The verification
   environment is a headless server without a browser. The page is covered by static
-  tests, inline-script syntax checking, and API-level checks; visual/interactive checks
+  tests, a fake-DOM behavior test (session-switch reset), inline-script syntax checking,
+  and API-level checks; visual/interactive checks
   ("Load earlier" scrolling, prompt cards, composer states, 409 banner) should be done
   once in a phone browser (e.g. through the nginx/Tailscale setup in Spec 5).
 - Manual history checks used the **events** source because the fake worker writes no

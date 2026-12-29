@@ -207,3 +207,105 @@ test('getSessionTitle reads only a bounded transcript head slice', (t) => {
   const titled = makeSession({ cwd: '/proj/alpha', providerId: 'sess-title' });
   assert.equal(getSessionTitle(titled), 'hello title');
 });
+
+test('getSessionHistory makes progress past oversized transcript lines', (t) => {
+  const home = setupHome(t);
+  const huge = 'x'.repeat(5 * 1024 * 1024);
+  writeTranscript(home, '/proj/alpha', 'sess-huge-mid', [
+    userLine('before-huge'),
+    assistantLine(huge),
+    userLine('after-huge'),
+  ]);
+  const midSession = makeSession({ providerId: 'sess-huge-mid' });
+  const seen = [];
+  let cursor = null;
+  let pages = 0;
+  for (;;) {
+    const page = getSessionHistory(midSession, { limit: 50, before: cursor });
+    pages += 1;
+    for (const message of page.messages) seen.push(message.text);
+    if (!page.hasMore) break;
+    assert.notEqual(page.nextCursor, cursor, 'cursor must strictly progress');
+    assert.ok(pages < 10, 'too many pages');
+    cursor = page.nextCursor;
+  }
+  assert.ok(seen.includes('before-huge'));
+  assert.ok(seen.includes('after-huge'));
+  assert.equal(new Set(seen).size, seen.length);
+
+  writeTranscript(home, '/proj/alpha', 'sess-huge-eof', [
+    userLine('before-eof'),
+    assistantLine(huge),
+  ]);
+  const eofSession = makeSession({ providerId: 'sess-huge-eof' });
+  const eofSeen = [];
+  let eofCursor = null;
+  for (let i = 0; i < 10; i += 1) {
+    const page = getSessionHistory(eofSession, { limit: 50, before: eofCursor });
+    for (const message of page.messages) eofSeen.push(message.text);
+    if (!page.hasMore) break;
+    assert.notEqual(page.nextCursor, eofCursor, 'eof cursor must strictly progress');
+    eofCursor = page.nextCursor;
+  }
+  assert.ok(eofSeen.includes('before-eof'));
+});
+
+test('getSessionHistory does not stop early when the scan window starts on a newline', (t) => {
+  const home = setupHome(t);
+  const budget = 4 * 1024 * 1024;
+  const firstLine = userLine('OLD-BEFORE-WINDOW');
+  const tailTarget = budget - 1;
+  const constant = userLine('').length;
+  const fillerLen = 40000;
+  const lines = [];
+  let remaining = tailTarget;
+  while (remaining - (constant + fillerLen + 1) > constant + 1) {
+    lines.push(userLine('b'.repeat(fillerLen)) + '\n');
+    remaining -= constant + fillerLen + 1;
+  }
+  const padLen = remaining - constant - 1;
+  assert.ok(padLen >= 0 && padLen < 200000, `pad length ${padLen}`);
+  lines.push(userLine('p'.repeat(padLen)) + '\n');
+  const content = `${firstLine}\n${lines.join('')}`;
+  assert.equal(content.length, firstLine.length + budget);
+  const file = transcriptPath(home, '/proj/alpha', 'sess-aligned');
+  fs.writeFileSync(file, content);
+
+  const session = makeSession({ providerId: 'sess-aligned' });
+  const ids = [];
+  const texts = [];
+  let cursor = null;
+  let pages = 0;
+  for (;;) {
+    const page = getSessionHistory(session, { limit: 200, before: cursor });
+    pages += 1;
+    for (const message of page.messages) {
+      ids.push(message.id);
+      texts.push(message.text);
+    }
+    if (!page.hasMore) break;
+    assert.ok(pages < 10, 'too many pages');
+    cursor = page.nextCursor;
+  }
+  assert.equal(ids.length, lines.length + 1);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(texts.includes('OLD-BEFORE-WINDOW'));
+});
+
+test('getSessionHistory paginates events fallback with a meta-only transcript', (t) => {
+  const home = setupHome(t);
+  writeTranscript(home, '/proj/alpha', 'sess-meta-only', [
+    JSON.stringify({ type: 'summary', summary: 'x' }),
+    JSON.stringify({ type: 'user', isMeta: true, message: { role: 'user', content: [{ type: 'text', text: 'meta' }] } }),
+  ]);
+  const session = makeSession({ providerId: 'sess-meta-only', events: makeEvents(60) });
+  const first = getSessionHistory(session);
+  assert.equal(first.source, 'events');
+  assert.equal(first.messages.length, 50);
+  assert.equal(first.hasMore, true);
+  assert.match(first.nextCursor, /^e:\d+$/);
+  const second = getSessionHistory(session, { before: first.nextCursor });
+  assert.equal(second.source, 'events');
+  assert.equal(second.messages.length, 10);
+  assert.equal(second.hasMore, false);
+});

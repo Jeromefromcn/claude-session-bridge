@@ -152,6 +152,16 @@ function scanTranscriptPage(filePath, size, endOffset, limit) {
   }
   if (buf.length === 0) return { messages: [], hasMore: false, nextCursor: null };
 
+  let windowAligned = winStart === 0;
+  if (winStart > 0) {
+    try {
+      const previous = readRange(filePath, winStart - 1, 1);
+      windowAligned = previous.length === 1 && previous[0] === 0x0a;
+    } catch {
+      windowAligned = false;
+    }
+  }
+
   let pos = buf.length;
   if (endOffset < size && buf[buf.length - 1] !== 0x0a) {
     // Cursor landed mid-line: drop the cut trailing line, snapping back to the last newline.
@@ -164,7 +174,6 @@ function scanTranscriptPage(filePath, size, endOffset, limit) {
   }
 
   const collected = [];
-  let reachedFileStart = false;
   let hitLimit = false;
   let partialAtWindowStart = false;
 
@@ -175,14 +184,18 @@ function scanTranscriptPage(filePath, size, endOffset, limit) {
     }
     let contentEnd = pos;
     if (buf[pos - 1] === 0x0a) contentEnd -= 1;
-    if (contentEnd <= 0) break;
+    if (contentEnd <= 0) {
+      if (winStart > 0) partialAtWindowStart = !windowAligned;
+      pos = 0;
+      break;
+    }
     const prevNl = buf.lastIndexOf(0x0a, contentEnd - 1);
     let startRel;
     let nextPos;
     if (prevNl >= 0) {
       startRel = prevNl + 1;
       nextPos = startRel;
-    } else if (winStart === 0) {
+    } else if (winStart === 0 || windowAligned) {
       startRel = 0;
       nextPos = 0;
     } else {
@@ -195,10 +208,6 @@ function scanTranscriptPage(filePath, size, endOffset, limit) {
       if (message) collected.push(message);
     }
     pos = nextPos;
-    if (pos <= 0) {
-      reachedFileStart = true;
-      break;
-    }
   }
 
   collected.reverse();
@@ -207,15 +216,16 @@ function scanTranscriptPage(filePath, size, endOffset, limit) {
     const hasMore = oldestOffset > 0;
     return { messages: collected, hasMore, nextCursor: hasMore ? `t:${oldestOffset}` : null };
   }
-  if (reachedFileStart || winStart === 0) {
+  if (winStart === 0) {
     return { messages: collected, hasMore: false, nextCursor: null };
   }
+  let boundary = winStart;
   if (partialAtWindowStart) {
     const firstNl = buf.indexOf(0x0a);
-    const boundary = firstNl >= 0 ? winStart + firstNl + 1 : winStart;
-    return { messages: collected, hasMore: boundary > 0, nextCursor: boundary > 0 ? `t:${boundary}` : null };
+    const aligned = firstNl >= 0 ? winStart + firstNl + 1 : winStart;
+    boundary = aligned < endOffset ? aligned : winStart;
   }
-  return { messages: collected, hasMore: false, nextCursor: null };
+  return { messages: collected, hasMore: boundary > 0, nextCursor: boundary > 0 ? `t:${boundary}` : null };
 }
 
 function messageFromEvent(event) {
@@ -266,13 +276,26 @@ export function getSessionHistory(session, options = {}) {
   const cursor = before === null ? null : parseCursor(before);
 
   const transcriptFile = findTranscriptFile(session);
+  if (cursor && cursor.kind === 'e') {
+    if (transcriptFile) {
+      let size = 0;
+      try { size = fs.statSync(transcriptFile).size; } catch { size = 0; }
+      if (size > 0) {
+        const probe = scanTranscriptPage(transcriptFile, size, size, 1);
+        if (probe.messages.length > 0 || probe.hasMore) throw cursorError();
+      }
+    }
+    const page = eventsPage(session, limit, cursor.offset);
+    return { source: 'events', ...page };
+  }
+
   if (transcriptFile) {
     if (cursor && cursor.kind !== 't') throw cursorError();
     let size = 0;
     try { size = fs.statSync(transcriptFile).size; } catch { size = 0; }
     if (cursor && cursor.offset > size) throw cursorError();
     const page = scanTranscriptPage(transcriptFile, size, cursor ? cursor.offset : size, limit);
-    if (page.messages.length > 0 || cursor) {
+    if (page.messages.length > 0 || cursor || page.hasMore) {
       return { source: 'transcript', ...page };
     }
   }

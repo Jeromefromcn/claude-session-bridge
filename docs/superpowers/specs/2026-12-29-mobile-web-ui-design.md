@@ -307,9 +307,15 @@ Reading behavior:
 - Events source (fallback when no transcript or transcript yields no messages for the
   page): scan `session.events` backwards by `seq` from the end or cursor, collect
   eligible `in` user / `out` assistant frames up to the limit, same truncation.
-- Source selection for a request: if a transcript file exists, use it; if it yields
-  zero messages for the requested page/cursor and no cursor was given, fall back to
-  events. Cursor source prefix must match the selected source; otherwise 400.
+- Source selection for a request: if a transcript file exists, use it (including an
+  empty page with `hasMore: true` when the scan budget was hit before the start of the
+  source); only when it yields zero messages with no older pages remaining and no
+  cursor was given, fall back to events. An `e:` cursor selects events only when the
+  transcript is absent or yields no eligible messages (otherwise 400); a `t:` cursor
+  requires a transcript source; malformed or mismatched cursors are 400. `nextCursor`
+  must always advance strictly toward the start of the source (never a fixed point);
+  a scan-budget boundary that would coincide with the requested cursor falls back to
+  the window start so the next request makes progress.
 - `getSessionTitle` keeps the same output (title from first user message in events or
   transcript, 80 chars), but the transcript fallback reads only a bounded head slice
   (e.g. 256 KiB) so polling never reads the full transcript file.

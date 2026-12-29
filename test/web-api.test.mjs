@@ -837,3 +837,70 @@ test('history API paginates, bounds, and validates query parameters', async (t) 
   assert.equal(badCursor.status, 400);
   assert.deepEqual(badCursor.data, { error: 'invalid history cursor' });
 });
+
+test('web UI response sets strict CSP and security headers', async (t) => {
+  const daemon = await startDaemonWithWeb(t);
+  const page = await fetch(`${daemon.webUrl}/`);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-security-policy') || '', /default-src 'none'/);
+  assert.equal(page.headers.get('cache-control'), 'no-store');
+  assert.equal(page.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(page.headers.get('referrer-policy'), 'no-referrer');
+});
+
+test('web message returns 409 when the session worker is not running', async (t) => {
+  const daemon = await startDaemonWithWeb(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => client.kill());
+  await initializeClient(client, 'init-1');
+  await enableBgs(client);
+  const sessions = await apiFetch(daemon.webUrl, '/api/sessions');
+  const sessionId = sessions.data.sessions[0].id;
+
+  const workerStart = readState(stateFile).find((item) => item.event === 'start');
+  process.kill(workerStart.pid, 'SIGKILL');
+  await waitFor(async () => {
+    const list = await apiFetch(daemon.webUrl, '/api/sessions');
+    return list.status === 200 && list.data.sessions[0] && list.data.sessions[0].alive === false;
+  }, 5000, 'worker not alive');
+
+  const posted = await apiFetch(daemon.webUrl, `/api/sessions/${sessionId}/messages`, {
+    method: 'POST',
+    body: { text: 'dead worker' },
+  });
+  assert.equal(posted.status, 409);
+  assert.deepEqual(posted.data, { error: 'session worker is not running' });
+});
+
+test('web history API truncates large messages from the transcript', async (t) => {
+  const home = makeTempDir();
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const daemon = await startDaemonWithWeb(t, { env: { HOME: home } });
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  const client = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => client.kill());
+  await initializeClient(client, 'init-1');
+  await enableBgs(client);
+  const sessions = await apiFetch(daemon.webUrl, '/api/sessions');
+  const session = sessions.data.sessions[0];
+  const encodedCwd = session.cwd.replace(/[^A-Za-z0-9-]/g, '-');
+  const transcriptDir = path.join(home, '.claude', 'projects', encodedCwd);
+  fs.mkdirSync(transcriptDir, { recursive: true });
+  const line = JSON.stringify({
+    type: 'user',
+    timestamp: '2026-12-29T00:00:00.000Z',
+    message: { role: 'user', content: [{ type: 'text', text: 'a'.repeat(5000) }] },
+  });
+  fs.writeFileSync(path.join(transcriptDir, `${session.providerSessionId}.jsonl`), `${line}\n`);
+
+  const detail = await apiFetch(daemon.webUrl, `/api/sessions/${session.id}`);
+  assert.equal(detail.status, 200);
+  assert.equal(detail.data.history.source, 'transcript');
+  const message = detail.data.history.messages.find((item) => item.role === 'user');
+  assert.equal(message.text.length, 4000);
+  assert.equal(message.truncated, true);
+
+  client.endInput();
+  await client.exitPromise;
+});

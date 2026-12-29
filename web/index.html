@@ -338,6 +338,14 @@
     state.questionSelections = {};
     state.lastDetailSignature = '';
     state.loadingOlder = false;
+    clearNode(el('pendingArea'));
+    clearNode(el('messages'));
+    const input = el('messageInput');
+    input.value = '';
+    input.style.height = 'auto';
+    input.disabled = false;
+    el('sendBtn').disabled = false;
+    el('composerHint').classList.add('hidden');
   }
 
   async function selectSession(id) {
