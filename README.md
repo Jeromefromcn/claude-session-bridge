@@ -1,8 +1,10 @@
 # claude-session-bridge
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Keep the official Claude Code VS Code extension as the desktop UI while a local daemon owns the actual session, so the session survives disconnects and a minimal mobile web UI can view messages and answer prompts.
 
-**Status:** Phase 0 protocol capture complete via probe harness; minimal daemon + bridge wrapper + phone-first web UI prototype implemented with tests. Spike-era notes are archived under [`spike/`](spike/); formal implementation follows [`docs/roadmap.md`](docs/roadmap.md). Real-extension UI click-through remains a manual verification step (see [`spike/handoff.md`](spike/handoff.md)).
+**Status:** In development — Spec 1 (core session bridge) and Spec 2 (shared prompt/control-request handling) are complete; Spec 3 (`/bgs` visibility), Spec 4 (minimal mobile web UI/API), and Spec 5 (hardening, deployment and compatibility) are pending (see [docs/roadmap.md](docs/roadmap.md)). Spike-era notes are archived under [spike/](spike/).
 
 ## Goal
 
@@ -85,4 +87,4 @@ cat ~/.local/state/claude-session-bridge/web-token
 
 ## License
 
-TBD.
+[MIT](LICENSE)

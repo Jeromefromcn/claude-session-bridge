@@ -2,6 +2,9 @@
   "name": "claude-session-bridge",
   "version": "0.1.0",
   "private": true,
+  "description": "Bridge the official Claude Code VS Code extension to a daemon-owned session with a minimal mobile web UI.",
+  "license": "MIT",
+  "repository": "https://github.com/Jeromefromcn/claude-session-bridge",
   "type": "module",
   "engines": {
     "node": ">=20"

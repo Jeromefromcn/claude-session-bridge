@@ -5,3 +5,7 @@ dist/
 *.log
 .DS_Store
 captures/
+coverage/
+.idea/
+.vscode/
+*.swp
