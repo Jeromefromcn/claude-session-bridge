@@ -85,6 +85,29 @@ cat ~/.local/state/claude-session-bridge/web-token
 - [docs/superpowers/plans/](docs/superpowers/plans/) — implementation plans
 - [spike/README.md](spike/README.md) — archived Phase 0 spike documents (design, findings, capture evidence, handoff)
 
+## Security
+
+- The web API/UI requires local token auth; the token lives under
+  `~/.local/state/claude-session-bridge/` (mode `0600`).
+- Bind the web server to loopback or Tailscale only — never a public port.
+- Logs and captures redact tokens and secrets.
+- Report vulnerabilities per [SECURITY.md](SECURITY.md).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, tests, and ground rules,
+and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community expectations.
+
+## Related work
+
+- Builds on the official Claude Code VS Code extension's
+  `claudeCode.claudeProcessWrapper` mechanism and stream-json protocol.
+- Standalone UI projects (CloudCLI, Happy, and similar) were evaluated and rejected
+  because the official extension must remain the desktop UI.
+- Repository conventions and static open-source files reference
+  [claude-code-notify](https://github.com/Jeromefromcn/claude-code-notify) (no runtime
+  dependency, no shared code).
+
 ## License
 
 [MIT](LICENSE)
