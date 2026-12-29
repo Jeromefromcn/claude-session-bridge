@@ -2597,7 +2597,7 @@ test('malformed control_response envelopes are rejected and never written to the
   assert.ok(session.pendingViews().some((view) => view.request_id === 'p1'));
 });
 
-test('answering or resolving a prompt cancels the prompt on other clients', () => {
+test('answering or resolving a prompt cancels the prompt on all clients', () => {
   const { session, conn, writes } = makeCaptureSession();
   const writes2 = [];
   const conn2 = {
@@ -2628,7 +2628,7 @@ test('answering or resolving a prompt cancels the prompt on other clients', () =
     .map((message) => JSON.parse(message.frame))
     .filter((frame) => frame.type === 'control_cancel_request' && frame.request_id === 'p1');
   assert.equal(cancelsFor(writes2).length, 1);
-  assert.equal(cancelsFor(writes).length, 0);
+  assert.equal(cancelsFor(writes).length, 1);
 
   session.handleWorkerLine(JSON.stringify({
     type: 'control_request',

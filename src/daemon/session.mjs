@@ -77,10 +77,9 @@ export class Session {
     });
   }
 
-  broadcastPendingCancel(pending, exceptConn = null) {
+  broadcastPendingCancel(pending) {
     const frame = JSON.stringify({ type: 'control_cancel_request', request_id: pending.requestId });
     for (const conn of this.clients.values()) {
-      if (exceptConn && conn === exceptConn) continue;
       this.send(conn, { type: 'frame', frame });
     }
   }
@@ -544,7 +543,7 @@ export class Session {
     pending.response = result.frame;
     this.clearLivePending(requestId);
     this.broadcastPendingResolved(pending, 'answered', resolvedBy);
-    this.broadcastPendingCancel(pending, conn);
+    this.broadcastPendingCancel(pending);
     this.daemon.log(`control_response_accepted session=${this.id} request=${requestId} subtype=${pending.subtype} client=${conn.id}`);
     return { status: 'accepted' };
   }
