@@ -296,7 +296,7 @@ async function sendBgsAndWait(client, text, uuid) {
   return client.frames.slice(before);
 }
 
-function assertBgsSequence(seq, { uuid, sessionId, feedback, args, text }) {
+function assertBgsSequence(seq, { uuid, sessionId, feedback, args, text, message }) {
   assert.equal(seq.length, 6);
   assert.deepEqual(seq.map((frame) => [frame.type, frame.state ?? null]), [
     ['command_lifecycle', 'queued'],
@@ -313,7 +313,8 @@ function assertBgsSequence(seq, { uuid, sessionId, feedback, args, text }) {
   }
   assert.equal(seq[2].uuid, uuid);
   assert.equal(seq[2].isReplay, true);
-  assert.equal(seq[2].message.content[0].text, text);
+  if (message !== undefined) assert.deepEqual(seq[2].message, message);
+  else assert.equal(seq[2].message.content[0].text, text);
   assert.equal(seq[3].message.model, '<synthetic>');
   assert.deepEqual(seq[3].local_command_run, { command: 'bgs', args });
   assert.equal(seq[3].local_command_source, `<local-command-stdout>${feedback}</local-command-stdout>`);
@@ -3031,4 +3032,50 @@ test('bgs log lines contain only action and visibility', async (t) => {
   assert.match(log, /bgs_command .*action=off visible=false/);
   assert.ok(!log.includes('/bgs off'), 'log must not contain raw command text');
   assert.ok(!log.includes('message content'), 'log must not contain message content');
+});
+
+test('bgs command sent with an IDE context block is intercepted and not forwarded', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response.response.session_state.session_id;
+  await waitForCommandsChanged(c1, 1);
+
+  const frame = {
+    type: 'user',
+    session_id: '',
+    uuid: 'ctx-1',
+    parent_tool_use_id: null,
+    message: {
+      role: 'user',
+      content: [
+        {
+          type: 'text',
+          text: '<ide_opened_file>The user opened the file /home/user/ROADMAP.md in the IDE. This may or may not be related to the current task.</ide_opened_file>',
+        },
+        { type: 'text', text: '/bgs status' },
+      ],
+    },
+  };
+  const start = c1.frames.length;
+  c1.send(frame);
+  await waitFor(
+    () => c1.frames.slice(start).some((f) => f.type === 'result' && f.local_command === 'bgs'),
+    5000,
+    'bgs result with IDE context',
+  );
+  const seq = c1.frames.slice(start, start + 6);
+  assertBgsSequence(seq, {
+    uuid: 'ctx-1',
+    sessionId: providerId,
+    feedback: 'bgs: off — hidden from the web UI',
+    args: 'status',
+    message: frame.message,
+  });
+  assert.equal(readState(stateFile).filter((entry) => entry.event === 'user_message').length, 0);
 });

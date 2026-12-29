@@ -7,6 +7,7 @@ export const BGS_COMMAND_DESCRIPTOR = {
 };
 
 const BGS_TOKEN_PATTERN = /^\/bgs(?:\s+([\s\S]*))?$/;
+const IDE_CONTEXT_BLOCK_PATTERN = /<(ide_opened_file|ide_selection|ide_diagnostics)>[\s\S]*?<\/\1>/g;
 
 function extractUserText(frame) {
   if (!frame || typeof frame !== 'object') return null;
@@ -29,7 +30,7 @@ function extractUserText(frame) {
 export function parseBgsCommand(frame) {
   const text = extractUserText(frame);
   if (text === null) return null;
-  const trimmed = text.trim();
+  const trimmed = text.replace(IDE_CONTEXT_BLOCK_PATTERN, '').trim();
   const match = BGS_TOKEN_PATTERN.exec(trimmed);
   if (!match) return null;
   const args = (match[1] ?? '').trim();

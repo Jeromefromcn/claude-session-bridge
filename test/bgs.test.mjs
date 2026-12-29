@@ -49,6 +49,49 @@ test('parseBgsCommand ignores non-matching and non-user frames', () => {
   assert.equal(parseBgsCommand(null), null);
 });
 
+test('parseBgsCommand ignores extension IDE context blocks before the command', () => {
+  const ideContext = (tag, text) => ({ type: 'text', text: `<${tag}>${text}</${tag}>` });
+  const withOpenedFile = userMessage([
+    ideContext('ide_opened_file', 'The user opened the file /home/user/ROADMAP.md in the IDE.'),
+    { type: 'text', text: '/bgs status' },
+  ]);
+  assert.deepEqual(parseBgsCommand(withOpenedFile), { kind: 'status', args: 'status' });
+  assert.deepEqual(
+    parseBgsCommand(userMessage([
+      ideContext('ide_selection', 'The user selected the lines 1 to 3 from foo.js'),
+      { type: 'text', text: '  /bgs on  ' },
+    ])),
+    { kind: 'on', args: 'on' },
+  );
+  assert.deepEqual(
+    parseBgsCommand(userMessage([
+      ideContext('ide_diagnostics', 'No diagnostics found'),
+      { type: 'text', text: '/bgs foo' },
+    ])),
+    { kind: 'invalid', args: 'foo' },
+  );
+  assert.deepEqual(
+    parseBgsCommand({
+      ...textFrame(`<ide_opened_file>opened</ide_opened_file>\n/bgs status`),
+    }),
+    { kind: 'status', args: 'status' },
+  );
+  assert.equal(
+    parseBgsCommand(userMessage([
+      ideContext('ide_opened_file', 'opened'),
+      { type: 'text', text: 'hello' },
+    ])),
+    null,
+  );
+  assert.equal(
+    parseBgsCommand(userMessage([
+      ideContext('ide_opened_file', 'opened'),
+      { type: 'image', source: {} },
+    ])),
+    null,
+  );
+});
+
 test('injectBgsCommand appends descriptor without touching existing commands', () => {
   const frame = {
     type: 'control_response',
