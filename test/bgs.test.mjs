@@ -32,6 +32,16 @@ test('parseBgsCommand maps unknown arguments to invalid usage', () => {
   assert.deepEqual(parseBgsCommand(textFrame('/bgs   foo  bar ')), { kind: 'invalid', args: 'foo  bar' });
 });
 
+test('parseBgsCommand accepts queued slash-command form with a trailing slash', () => {
+  assert.deepEqual(parseBgsCommand(userMessage('/bgs/ on')), { kind: 'on', args: 'on' });
+  assert.deepEqual(parseBgsCommand(userMessage('/bgs/ off')), { kind: 'off', args: 'off' });
+  assert.deepEqual(parseBgsCommand(userMessage('/bgs/ status')), { kind: 'status', args: 'status' });
+  assert.deepEqual(parseBgsCommand(userMessage('/bgs/')), { kind: 'toggle', args: '' });
+  assert.deepEqual(parseBgsCommand(textFrame('/bgs/ foo')), { kind: 'invalid', args: 'foo' });
+  assert.equal(parseBgsCommand(userMessage('/bgs/foo')), null);
+  assert.equal(parseBgsCommand(userMessage('/bgsomething/ on')), null);
+});
+
 test('parseBgsCommand ignores non-matching and non-user frames', () => {
   assert.equal(parseBgsCommand(textFrame('/bgsomething')), null);
   assert.equal(parseBgsCommand(textFrame('hello')), null);

@@ -6,7 +6,7 @@ export const BGS_COMMAND_DESCRIPTOR = {
   argumentHint: '[on|off|status]',
 };
 
-const BGS_TOKEN_PATTERN = /^\/bgs(?:\s+([\s\S]*))?$/;
+const BGS_TOKEN_PATTERN = /^\/bgs\/?(?:\s+([\s\S]*))?$/;
 const IDE_CONTEXT_BLOCK_PATTERN = /<(ide_opened_file|ide_selection|ide_diagnostics)>[\s\S]*?<\/\1>/g;
 
 function extractUserText(frame) {

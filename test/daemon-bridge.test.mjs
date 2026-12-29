@@ -314,6 +314,7 @@ function assertBgsSequence(seq, { uuid, sessionId, feedback, args, text, message
   assert.equal(seq[2].uuid, uuid);
   assert.equal(seq[2].isReplay, true);
   if (message !== undefined) assert.deepEqual(seq[2].message, message);
+  else if (typeof seq[2].message.content === 'string') assert.equal(seq[2].message.content, text);
   else assert.equal(seq[2].message.content[0].text, text);
   assert.equal(seq[3].message.model, '<synthetic>');
   assert.deepEqual(seq[3].local_command_run, { command: 'bgs', args });
@@ -3078,4 +3079,41 @@ test('bgs command sent with an IDE context block is intercepted and not forwarde
     message: frame.message,
   });
   assert.equal(readState(stateFile).filter((entry) => entry.event === 'user_message').length, 0);
+});
+
+test('queued slash-command form /bgs/ is intercepted and not forwarded', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  const c1 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--setting-sources=local'] });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response.response.session_state.session_id;
+  await waitForCommandsChanged(c1, 1);
+
+  const start = c1.frames.length;
+  c1.send({
+    type: 'user',
+    session_id: '',
+    uuid: 'queued-1',
+    parent_tool_use_id: null,
+    message: { role: 'user', content: '/bgs/ on' },
+  });
+  await waitFor(
+    () => c1.frames.slice(start).some((frame) => frame.type === 'result' && frame.local_command === 'bgs'),
+    5000,
+    'queued bgs result',
+  );
+  const seq = c1.frames.slice(start, start + 6);
+  assertBgsSequence(seq, {
+    uuid: 'queued-1',
+    sessionId: providerId,
+    feedback: 'bgs: on — visible in the web UI',
+    args: 'on',
+    text: '/bgs/ on',
+  });
+  assert.equal(readState(stateFile).filter((entry) => entry.event === 'user_message').length, 0);
+  assert.equal((await getSessionInfo(daemon, providerId)).bgsVisible, true);
 });
