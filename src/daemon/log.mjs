@@ -62,24 +62,37 @@ export function createLogger({ logFile = '', maxBytes, keepFiles } = {}) {
     createModeZeroSixHundred(logFile);
   }
 
+  function attemptWrite(line) {
+    ensureReady();
+    const size = fs.statSync(logFile).size;
+    const bytes = Buffer.byteLength(line, 'utf8');
+    if (size > 0 && size + bytes > limit) rotate();
+    fs.appendFileSync(logFile, line, { mode: 0o600 });
+  }
+
+  function writeStderr(line) {
+    try {
+      process.stderr.write(line);
+    } catch {
+      // Logging must never throw into the daemon.
+    }
+  }
+
   return {
     log(message) {
       const line = `${new Date().toISOString()} ${redactSecrets(message)}\n`;
       if (!logFile) {
-        process.stderr.write(line);
+        writeStderr(line);
         return;
       }
       try {
-        ensureReady();
-        const size = fs.statSync(logFile).size;
-        const bytes = Buffer.byteLength(line, 'utf8');
-        if (size > 0 && size + bytes > limit) rotate();
-        fs.appendFileSync(logFile, line, { mode: 0o600 });
+        attemptWrite(line);
       } catch {
+        initialized = false;
         try {
-          process.stderr.write(line);
+          attemptWrite(line);
         } catch {
-          // Logging must never throw into the daemon.
+          writeStderr(line);
         }
       }
     },

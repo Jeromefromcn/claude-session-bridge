@@ -88,6 +88,66 @@ test('logger tightens an existing loose log file to 0600', async (t) => {
   assert.match(fs.readFileSync(logFile, 'utf8'), /old line\n[\s\S]*new line/);
 });
 
+test('logger recreates an externally removed log file on the next line', async (t) => {
+  const root = makeTempDir();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const logFile = path.join(root, 'daemon.log');
+  const logger = createLogger({ logFile });
+  logger.log('first line');
+  fs.rmSync(logFile);
+  logger.log('second line');
+  await logger.close();
+  assert.equal(fs.existsSync(logFile), true);
+  const content = fs.readFileSync(logFile, 'utf8');
+  assert.match(content, /second line/);
+  assert.equal(content.includes('first line'), false);
+});
+
+test('logger recovers after a rotation create failure', async (t) => {
+  const root = makeTempDir();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const logFile = path.join(root, 'daemon.log');
+  const logger = createLogger({ logFile, maxBytes: 80, keepFiles: 1 });
+  logger.log('first');
+  const originalOpenSync = fs.openSync;
+  const originalWrite = process.stderr.write;
+  let failOpen = true;
+  let stderr = '';
+  fs.openSync = (...args) => {
+    if (failOpen) {
+      const err = new Error('no space left on device');
+      err.code = 'ENOSPC';
+      throw err;
+    }
+    return originalOpenSync(...args);
+  };
+  process.stderr.write = (chunk) => { stderr += String(chunk); return true; };
+  try {
+    logger.log(`big ${'y'.repeat(200)}`);
+  } finally {
+    failOpen = false;
+    fs.openSync = originalOpenSync;
+    process.stderr.write = originalWrite;
+  }
+  assert.match(stderr, /big y+/);
+  logger.log('after recovery');
+  await logger.close();
+  assert.equal(fs.existsSync(logFile), true);
+  assert.match(fs.readFileSync(logFile, 'utf8'), /after recovery/);
+  assert.match(fs.readFileSync(`${logFile}.1`, 'utf8'), /first/);
+});
+
+test('logger does not throw when stderr write fails without a log file', () => {
+  const originalWrite = process.stderr.write;
+  process.stderr.write = () => { throw new Error('stderr closed'); };
+  try {
+    const logger = createLogger({});
+    assert.doesNotThrow(() => logger.log('message'));
+  } finally {
+    process.stderr.write = originalWrite;
+  }
+});
+
 test('logger falls back to stderr when the log target cannot be opened', async () => {
   const root = makeTempDir();
   try {
