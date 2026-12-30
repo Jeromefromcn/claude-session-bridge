@@ -7,6 +7,11 @@ import {
   parseJsonLine,
 } from '../shared/protocol.mjs';
 import {
+  diffTranscriptEnv,
+  normalizeSpawnEnv,
+  preserveTranscriptEnv,
+} from '../shared/env.mjs';
+import {
   buildQuestionAnswers,
   createPendingRecord,
   serializePendingPrompt,
@@ -287,7 +292,12 @@ export class Session {
     });
   }
 
-  reviveWithResume() {
+  reviveWithResume({
+    realBinary = this.realBinary,
+    args = this.args,
+    env = this.env,
+    cwd = this.cwd,
+  } = {}) {
     if (this.alive) return false;
     if (!this.providerSessionId) return false;
     for (const conn of this.clients.values()) {
@@ -297,7 +307,14 @@ export class Session {
     this.pending.clear();
     this.initialized = false;
     this.initRequestIds.clear();
-    const spawnArgs = buildReviveArgs(this.args, this.providerSessionId);
+    for (const key of diffTranscriptEnv(this.env, env)) {
+      this.daemon.log(`transcript_env_mismatch session=${this.id} key=${key}`);
+    }
+    const preservedEnv = preserveTranscriptEnv(this.env, env);
+    this.realBinary = realBinary;
+    this.cwd = cwd;
+    this.env = normalizeSpawnEnv(preservedEnv, cwd);
+    const spawnArgs = buildReviveArgs(args, this.providerSessionId);
     this.resumeCount += 1;
     this.startWorker(spawnArgs);
     return true;

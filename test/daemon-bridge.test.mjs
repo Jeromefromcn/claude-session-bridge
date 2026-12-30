@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { Daemon } from '../src/daemon/daemon.mjs';
 import { Session } from '../src/daemon/session.mjs';
 import { BGS_COMMAND_DESCRIPTOR } from '../src/shared/bgs.mjs';
+import { RESUME_ACROSS_CWD } from '../src/shared/env.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -89,7 +90,7 @@ function readState(stateFile) {
 }
 
 class TestClient {
-  constructor({ socketPath, stateFile, args, realBinary = fakeWorkerPath, env = {}, autostart = false, stateDir, unsetEnv = [] }) {
+  constructor({ socketPath, stateFile, args, realBinary = fakeWorkerPath, env = {}, autostart = false, stateDir, unsetEnv = [], cwd }) {
     this.frames = [];
     this.stderr = '';
     this.waiters = [];
@@ -109,6 +110,7 @@ class TestClient {
     };
     for (const key of unsetEnv) delete childEnv[key];
     this.proc = spawn('/bin/bash', [wrapperPath, realBinary, ...args], {
+      ...(cwd ? { cwd } : {}),
       env: childEnv,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -850,7 +852,7 @@ test('revive normalizes conversation flags to --resume', async (t) => {
   process.kill(firstPid, 'SIGKILL');
   await waitFor(() => daemon.readLog().includes('worker_exit'), 3000, 'worker exit');
 
-  const c2 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--resume', providerId] });
+  const c2 = new TestClient({ socketPath: daemon.socketPath, stateFile, args: ['--resume', providerId, '--continue', '--setting-sources=local'] });
   t.after(() => c2.kill());
   await initializeClient(c2, 'init-2');
   c2.send(userFrame('pid'));
@@ -864,6 +866,68 @@ test('revive normalizes conversation flags to --resume', async (t) => {
   assert.ok(!reviveArgs.includes('--continue'));
   assert.ok(reviveArgs.includes('--setting-sources=local'));
   assert.match(daemon.readLog(), /reason=revive/);
+  c2.endInput();
+  await c2.waitExit();
+});
+
+test('revive uses latest attach env, args, and cwd policy', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  const sessionCwd = fs.mkdtempSync(path.join(daemon.dir, 'session-'));
+  const otherCwd = fs.mkdtempSync(path.join(daemon.dir, 'other-'));
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--setting-sources=local'],
+    cwd: sessionCwd,
+    env: { CSB_TEST_MARKER: 'marker-one' },
+  });
+  t.after(() => c1.kill());
+  const initResponse = await initializeClient(c1, 'init-1');
+  const providerId = initResponse.response.response.session_state.session_id;
+  c1.send(userFrame('pid'));
+  const first = await c1.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'first pid');
+  const firstPid = Number(first.result.match(/pid=(\d+)/)[1]);
+  c1.endInput();
+  await c1.waitExit();
+
+  process.kill(firstPid, 'SIGKILL');
+  await waitFor(() => daemon.readLog().includes('worker_exit'), 3000, 'worker exit');
+
+  const c2 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--session-id', 'stale-id', '--resume', providerId, '--setting-sources=local'],
+    cwd: otherCwd,
+    env: { CSB_TEST_MARKER: 'marker-two' },
+  });
+  t.after(() => c2.kill());
+  await initializeClient(c2, 'init-2');
+  c2.send(userFrame('pid'));
+  await c2.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'second pid');
+
+  const starts = readState(stateFile).filter((item) => item.event === 'start');
+  assert.equal(starts.length, 2);
+  const second = starts[1];
+  const resumeIndex = second.args.indexOf('--resume');
+  assert.ok(resumeIndex >= 0);
+  assert.equal(second.args[resumeIndex + 1], providerId);
+  assert.ok(!second.args.includes('--session-id'));
+  assert.ok(!second.args.includes('stale-id'));
+  assert.ok(second.args.includes('--setting-sources=local'));
+  assert.equal(second.envMarker, 'marker-two');
+  if (RESUME_ACROSS_CWD) {
+    assert.equal(second.cwd, otherCwd);
+    assert.equal(second.envPwd, otherCwd);
+  } else {
+    assert.equal(second.cwd, sessionCwd);
+    assert.equal(second.envPwd, sessionCwd);
+    assert.match(daemon.readLog(), /cwd_mismatch/);
+  }
   c2.endInput();
   await c2.waitExit();
 });

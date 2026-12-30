@@ -44,6 +44,10 @@ record('start', {
   sessionId,
   resume: resumeId,
   args,
+  cwd: process.cwd(),
+  envHome: process.env.HOME ?? null,
+  envBaseUrl: process.env.ANTHROPIC_BASE_URL ?? null,
+  envPwd: process.env.PWD ?? null,
   envMarker: process.env.CSB_TEST_MARKER ?? null,
   envFlags: {
     disableNonessentialTraffic: process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ?? null,

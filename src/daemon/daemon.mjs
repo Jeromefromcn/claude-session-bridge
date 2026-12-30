@@ -3,6 +3,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { MAX_LINE_BYTES, PROTOCOL_VERSION, parseCliArgs, parseJsonLine } from '../shared/protocol.mjs';
+import { RESUME_ACROSS_CWD, resolveResumeCwd } from '../shared/env.mjs';
 import { Session } from './session.mjs';
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -422,7 +423,16 @@ export class Daemon {
         reason = 'reattach';
       } else if (session && !session.alive) {
         reason = 'revive';
-        if (!session.reviveWithResume()) {
+        const { cwd: effectiveCwd, mismatch } = resolveResumeCwd(session.cwd, message.cwd);
+        if (mismatch && !RESUME_ACROSS_CWD) {
+          this.log(`cwd_mismatch session=${session.id} kept=${effectiveCwd}`);
+        }
+        if (!session.reviveWithResume({
+          realBinary: message.realBinary,
+          args: message.args,
+          env: message.env,
+          cwd: effectiveCwd,
+        })) {
           this.send(conn, { type: 'error', message: 'cannot resume dead session: no provider session id' });
           return;
         }
