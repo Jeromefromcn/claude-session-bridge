@@ -430,13 +430,13 @@ git commit -m "feat: add hide-from-web control to the mobile web UI"
 ### Task 3: Requirements/docs updates and verification record
 
 **Files:**
-- Modify: `docs/requirements.md` (FR-10 add FR-10.8 around line 344; open question 15 around line 456)
+- Modify: `docs/requirements/requirements.md` (FR-10 add FR-10.8 around line 344; open question 15 around line 456)
 - Modify: `CHANGELOG.md` (Added section under `[0.1.0] - Unreleased`)
 - Create: `docs/verification/web-ui-bgs-off.md`
 
 **Interfaces:** none (docs only).
 
-- [ ] **Step 1: Amend `docs/requirements.md`**
+- [ ] **Step 1: Amend `docs/requirements/requirements.md`**
 
 Add after FR-10.7:
 
@@ -481,7 +481,7 @@ Expected: PASS (formal + spike suites).
 - [ ] **Step 5: Commit**
 
 ```bash
-git add docs/requirements.md CHANGELOG.md docs/verification/web-ui-bgs-off.md
+git add docs/requirements/requirements.md CHANGELOG.md docs/verification/web-ui-bgs-off.md
 git commit -m "docs: document web UI hide action and verification"
 ```
 

@@ -1,7 +1,7 @@
 # Implementation Roadmap
 
 Status: **completed (2026-12-29)**
-Source of truth: [requirements.md](requirements.md)
+Source of truth: [requirements.md](requirements/requirements.md)
 Protocol evidence: [spike-capture-evidence.md](../spike/spike-capture-evidence.md),
 [spike-capture-protocol.md](../spike/spike-capture-protocol.md),
 [research-findings.md](../spike/research-findings.md)
@@ -15,7 +15,7 @@ implementation sessions can pick up one phase at a time.
   can run in parallel.
 - Work each phase through these gates in order; do not skip ahead:
   1. Brainstorm with the user (`superpowers:brainstorming`) from
-     `docs/requirements.md`, this roadmap, and relevant `spike/` evidence; discuss
+     `docs/requirements/requirements.md`, this roadmap, and relevant `spike/` evidence; discuss
      approaches and let the user pick one before writing any design document.
   2. Write the design doc under `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`
      and wait for explicit user approval. Do not write an implementation plan or
@@ -27,7 +27,7 @@ implementation sessions can pick up one phase at a time.
      status below when done.
 - Unapproved drafts (marked draft/pending approval, or with no recorded user approval)
   are not authorized work; do not implement from them.
-- Follow the repo constraints in `CLAUDE.md` and `docs/requirements.md` section 6:
+- Follow the repo constraints in `CLAUDE.md` and `docs/requirements/requirements.md` section 6:
   official VS Code extension UI only, no extension bundle patches, wrapper via
   `claudeCode.claudeProcessWrapper`, no Anthropic account/services, no secrets in repo
   or logs, transcripts stay under `~/.claude/projects/...` (no custom
@@ -38,7 +38,7 @@ implementation sessions can pick up one phase at a time.
   machine settings behind or modify dotfiles.
 - Do not commit to `main` unless instructed; one logical change per commit.
 - Update the checkboxes and status when a phase is complete; record protocol or policy
-  decisions in the phase's spec or ADR and in `docs/requirements.md` open questions
+  decisions in the phase's spec or ADR and in `docs/requirements/requirements.md` open questions
   where applicable.
 
 ## Phase progress
@@ -278,7 +278,7 @@ manual verification steps.
   and clean any temporary deployment/state remnants from testing.
 
 **Acceptance references:** AC-6, AC-8; full acceptance criteria in
-`docs/requirements.md` section 11.
+`docs/requirements/requirements.md` section 11.
 
 **Decisions to settle in this phase:**
 - Deployment topology details (Tailscale vs localhost/tunnel, single-user Linux-only

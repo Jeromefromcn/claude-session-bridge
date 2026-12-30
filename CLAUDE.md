@@ -10,7 +10,7 @@ Status: Phase 0 capture complete via probe harness; minimal daemon + bridge wrap
 
 ## Formal vs spike
 
-- Formal work lives in `docs/`: `requirements.md`, `roadmap.md`, `superpowers/specs/`, `superpowers/plans/`. New spec/design/plan documents always go under `docs/superpowers/`, never `spike/`.
+- Formal work lives in `docs/`: `requirements/`, `roadmap.md`, `superpowers/specs/`, `superpowers/plans/`. New spec/design/plan documents always go under `docs/superpowers/`, never `spike/`.
 - `spike/` is archived Phase 0 material only (findings, capture evidence, capture tooling and its tests, prototype handoff). Do not build formal features there or mix spike tooling into formal paths.
 - Prototype bridge code (`bin/csb-wrapper.sh`, `src/daemon/`, `src/wrapper/`, `src/shared/`, `web/`, `test/daemon-bridge.test.mjs`, `test/web-api.test.mjs`, `test/fixtures/fake-worker-cli.mjs`) stays in place as the existing asset for Spec 1–4.
 - Roadmap uses Spec 1–5; the Phase 0–3 labels in `spike/design.md` are historical evidence only.
@@ -54,7 +54,7 @@ Key mechanics:
 
 Work is phased; follow `docs/roadmap.md` (formal); `spike/design.md` is archived evidence only. This workflow applies whenever asked to design, implement, or "start" a spec or phase.
 
-1. **Recon.** Read `docs/requirements.md`, `docs/roadmap.md`, the phase section, relevant `spike/` evidence, and the existing code for the area.
+1. **Recon.** Read `docs/requirements/requirements.md`, `docs/roadmap.md`, the phase section, relevant `spike/` evidence, and the existing code for the area.
 2. **Brainstorm first — no design or plan files yet.** Invoke `superpowers:brainstorming`. Discuss goals, constraints, and 2–3 concrete approaches with the user; get the user's chosen approach in conversation. Do not create a spec/design/plan document before that choice.
 3. **Design doc — approval gate.** Write the design under `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md` (intent, goals/non-goals, approaches considered and chosen, decisions, scope, test plan). Present it and **wait for explicit user approval**. Record `Status: approved` (with date) only after the user explicitly approves; until then it is a draft and not a work order. Do not write the implementation plan or modify production code before approval.
 4. **Plan — after approval only.** Once the design is approved, invoke `superpowers:writing-plans` and write `docs/superpowers/plans/YYYY-MM-DD-<topic>.md`. Present the plan and wait for the user to review it and confirm the execution approach (e.g. subagent-driven vs inline) before touching production code.
@@ -76,7 +76,7 @@ Testing strategy: unit/integration tests for daemon protocol, replay buffering, 
 ## Documentation map
 
 - `README.md` — goal, non-goals, decisions, architecture summary.
-- `docs/requirements.md` — formal requirements and scope.
+- `docs/requirements/requirements.md` — formal requirements and scope.
 - `docs/roadmap.md` — phased spec roadmap.
 - `docs/deployment.md` — operator guide (topology, CLI/env contract, systemd/nginx reference snippets, restart policy, secrets hygiene; docs-only).
 - `docs/compatibility.md` — Node/extension/CLI support range, upgrade/re-capture process, offline check.

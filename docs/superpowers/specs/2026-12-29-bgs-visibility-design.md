@@ -4,7 +4,7 @@
 - Date: 2026-12-29
 - Covers: FR-10 (including FR-10.7 `/bgs status`), FR-5.7, visibility parts of
   FR-2.4 and FR-4.4; parts of FR-1 / FR-9
-- Source of truth: [requirements.md](../../requirements.md), [roadmap.md](../../roadmap.md)
+- Source of truth: [requirements.md](../../requirements/requirements.md), [roadmap.md](../../roadmap.md)
 - Evidence: [spike-capture-protocol.md](../../../spike/spike-capture-protocol.md),
   [spike-capture-evidence.md](../../../spike/spike-capture-evidence.md),
   [research-findings.md](../../../spike/research-findings.md), plus the 2026-12-29
@@ -506,7 +506,7 @@ otherwise a generated UUID; `session` is `this.providerSessionId || ""`.
 - `docs/verification/spec3-bgs-visibility.md` (new) — automated + real-extension
   verification record (include probe evidence and manual click-through steps).
 - `docs/roadmap.md` — tick Spec 3 checkboxes/status only after completion; update
-  `docs/requirements.md` open-question decisions if needed after implementation.
+  `docs/requirements/requirements.md` open-question decisions if needed after implementation.
 
 ## 8. Test plan
 

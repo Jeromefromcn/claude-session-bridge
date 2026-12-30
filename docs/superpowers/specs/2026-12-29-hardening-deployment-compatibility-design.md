@@ -5,7 +5,7 @@
 - Covers: NFR-2, NFR-7, NFR-8, NFR-10, FR-9.3; restart/compatibility parts of
   FR-2.5, FR-3.5, FR-10; requirements section 9 spike artifact decision; full
   acceptance verification
-- Source of truth: [requirements.md](../../requirements.md), [roadmap.md](../../roadmap.md)
+- Source of truth: [requirements.md](../../requirements/requirements.md), [roadmap.md](../../roadmap.md)
 - Predecessors: [Spec 1 design](2026-12-28-core-session-bridge-design.md),
   [Spec 2 design](2026-12-28-shared-prompt-handling-design.md),
   [Spec 3 design](2026-12-29-bgs-visibility-design.md),
@@ -364,7 +364,7 @@ Add `docs/compatibility.md`:
 
 - `README.md`: Spec 5 completion status, deployment/compatibility doc links, log
   rotation note, cleanup of obsolete web-token.
-- `docs/requirements.md`: resolve open questions 2 (restart recovery policy), 3
+- `docs/requirements/requirements.md`: resolve open questions 2 (restart recovery policy), 3
   (version support), 9 (env provisioning: workers inherit extension/direnv env on
   attach; daemon service needs only non-secret config), 11 (spike retention),
   and note docs-only deployment ownership; keep scope unchanged.

@@ -2,7 +2,7 @@
 
 - Status: **approved (2026-12-29)**
 - Date: 2026-12-29
-- Source of truth: [requirements.md](../../requirements.md), [roadmap.md](../../roadmap.md)
+- Source of truth: [requirements.md](../../requirements/requirements.md), [roadmap.md](../../roadmap.md)
 - Reference: sibling project `claude-code-notify` (open-source file conventions only; not a dependency)
 
 ## 1. Intent
@@ -94,7 +94,7 @@ of scope for this change.
 - Touches only: `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`,
   `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, `.github/ISSUE_TEMPLATE/*`,
   `.github/PULL_REQUEST_TEMPLATE.md`, `README.md`, `package.json`, `.gitignore`.
-- Does not touch: `src/`, `bin/`, `web/`, `test/`, `spike/`, `docs/requirements.md`,
+- Does not touch: `src/`, `bin/`, `web/`, `test/`, `spike/`, `docs/requirements/requirements.md`,
   `docs/roadmap.md`, `docs/superpowers/` (other than this design and its plan).
 
 ## 6. Test / verification plan

@@ -64,7 +64,7 @@ Status: **PASS** — completed at the VS Code UI on the remote host on 2026-12-2
 - `pending.questions` is now exposed only for `question`-kind prompts (permission/host prompts with an `input.questions` field serialize `questions: null`).
 - If writing the canonical response to the worker fails, the prompt stays pending (no `answered` broadcast) and the caller gets `{status: "ignored", reason: "worker unavailable"}`, logged as `control_response_write_failed`.
 - Added tests for non-web-answerable `list_pending` views, `control_cancel_ignored` duplicate/unknown cancels, and web respond returning 409 after cancel.
-- Recorded settled prompt-scope and concurrency/access decisions in `docs/requirements.md` §10 open questions 4 and 6.
+- Recorded settled prompt-scope and concurrency/access decisions in `docs/requirements/requirements.md` §10 open questions 4 and 6.
 
 ### Notes and intentional deferrals
 

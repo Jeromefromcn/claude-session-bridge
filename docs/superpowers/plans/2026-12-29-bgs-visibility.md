@@ -383,7 +383,7 @@ git commit -m "feat: enforce /bgs visibility in the web API" -m "Co-Authored-By:
 **Files:**
 - Create: `docs/verification/spec3-bgs-visibility.md`
 - Modify: `docs/roadmap.md`
-- Modify: `docs/requirements.md` (resolve open questions 13–15 per approved design decisions)
+- Modify: `docs/requirements/requirements.md` (resolve open questions 13–15 per approved design decisions)
 
 **Interfaces:**
 - Consumes: all previous tasks' behavior and tests.
@@ -423,7 +423,7 @@ Update `docs/roadmap.md`:
 - update `## Phase progress` and phase order table status to Done with date (only after manual verification);
 - ensure no other phase statuses changed.
 
-Update `docs/requirements.md` §10:
+Update `docs/requirements/requirements.md` §10:
 - question 13 (`/bgs` state persistence): note resolved by Spec 3 design (in-memory; persists across worker revive, resets hidden on daemon restart/new resume);
 - question 14 (`/bgs` UX details): note resolved by Spec 3 design (synthetic CLI local-command lifecycle in chat; toggle + explicit on/off/status);
 - question 15 (visibility control surface): note resolved by Spec 3 design (VS Code chat only; no web/API toggle).
@@ -431,7 +431,7 @@ Update `docs/requirements.md` §10:
 - [ ] **Step 4: Commit**
 
 ```bash
-git add docs/verification/spec3-bgs-visibility.md docs/roadmap.md docs/requirements.md
+git add docs/verification/spec3-bgs-visibility.md docs/roadmap.md docs/requirements/requirements.md
 git commit -m "docs: record Spec 3 verification and update roadmap" -m "Co-Authored-By: Claude Code <noreply@anthropic.com>"
 ```
 

@@ -4,7 +4,7 @@
 - Date: 2026-12-29
 - Covers: FR-5, FR-6, FR-7, FR-8; NFR-2, NFR-3, NFR-4, NFR-9, NFR-10; AC-5,
   AC-7, AC-10; AC-4 / AC-9 at UI level
-- Source of truth: [requirements.md](../../requirements.md), [roadmap.md](../../roadmap.md)
+- Source of truth: [requirements.md](../../requirements/requirements.md), [roadmap.md](../../roadmap.md)
 - Predecessors: [Spec 1 design](2026-12-28-core-session-bridge-design.md),
   [Spec 2 design](2026-12-28-shared-prompt-handling-design.md),
   [Spec 3 design](2026-12-29-bgs-visibility-design.md)
@@ -407,7 +407,7 @@ Reading behavior:
 ### 6.9 Documentation and requirement amendments
 
 Apply alongside implementation (proposed text; keep requirement IDs):
-- `docs/requirements.md`:
+- `docs/requirements/requirements.md`:
   - FR-8.1 → "The daemon web API/UI must bind loopback (or Tailscale-only) and must
     not require a daemon-side token; non-loopback access must go through an
     authenticating TLS reverse proxy (nginx). Mutating API requests must reject
@@ -446,7 +446,7 @@ Apply alongside implementation (proposed text; keep requirement IDs):
   tests for backward scan, transcript/events source selection, cursor validation,
   truncation caps.
 - `test/redact.test.mjs` (new) — redaction unit + log integration test.
-- `docs/requirements.md`, `CLAUDE.md`, `docs/roadmap.md`, `README.md`,
+- `docs/requirements/requirements.md`, `CLAUDE.md`, `docs/roadmap.md`, `README.md`,
   `spike/handoff.md` — §6.9 amendments.
 - `test/fixtures/fake-worker-cli.mjs` — extend only if needed to generate >50
   messages/large text for pagination tests (or write transcripts directly in tests).

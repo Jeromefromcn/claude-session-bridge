@@ -3,7 +3,7 @@
 - Status: **approved (2026-12-29)**
 - Date: 2026-12-29
 - Covers: FR-10 (web-side hide action), FR-5.7 (hidden-session enforcement), parts of FR-6
-- Source of truth: [requirements.md](../../requirements.md), [roadmap.md](../../roadmap.md)
+- Source of truth: [requirements.md](../../requirements/requirements.md), [roadmap.md](../../roadmap.md)
 - Predecessors: [Spec 3 design](2026-12-29-bgs-visibility-design.md),
   [Spec 4 design](2026-12-29-mobile-web-ui-design.md)
 - Supersedes: Spec 3 non-goal "Visibility toggling from the web UI/API (decision C7)";
@@ -125,5 +125,5 @@ intact), recorded under `docs/verification/`.
 - `web/index.html` — Hide button, confirm, hide flow, notice.
 - `test/web-api.test.mjs`, `test/web-ui-behavior.test.mjs`, `test/bgs.test.mjs` (or
   `test/daemon-bridge.test.mjs`) — tests.
-- `docs/requirements.md`, `CHANGELOG.md`, `docs/verification/` — requirement amendment
+- `docs/requirements/requirements.md`, `CHANGELOG.md`, `docs/verification/` — requirement amendment
   and verification record.

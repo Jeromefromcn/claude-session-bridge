@@ -564,7 +564,7 @@ git commit -m "docs: add version compatibility and spike retention notes"
 
 **Files:**
 - Create: `docs/verification/spec5-acceptance.md`
-- Modify: `docs/requirements.md` (open questions 2, 3, 9, 11)
+- Modify: `docs/requirements/requirements.md` (open questions 2, 3, 9, 11)
 - Modify: `docs/roadmap.md` (Spec 5 checkboxes except manual click-through; phase status pending manual)
 - Modify: `README.md` (links to deployment/compatibility docs and status)
 - Modify: `CLAUDE.md` (documentation map additions)
@@ -610,7 +610,7 @@ Only remove `web-token`; do not kill or delete `bgs-probe/` while active extensi
 
 - [ ] **Step 4: Update formal docs**
 
-- `docs/requirements.md` §10 open questions: mark resolved with dates: #2 restart/reboot recovery (in-memory, documented loss, transcript resume creates hidden session — Spec 5 §6.4); #3 version support (Node >=20, extension/CLI baseline 2.1.358, re-capture process — Spec 5 §6.5); #9 environment provisioning (workers inherit extension/direnv env on attach; daemon service needs only non-secret config — Spec 5 §6.1); #11 spike retention (keep `spike/` marked experimental — Spec 5 §6.7).
+- `docs/requirements/requirements.md` §10 open questions: mark resolved with dates: #2 restart/reboot recovery (in-memory, documented loss, transcript resume creates hidden session — Spec 5 §6.4); #3 version support (Node >=20, extension/CLI baseline 2.1.358, re-capture process — Spec 5 §6.5); #9 environment provisioning (workers inherit extension/direnv env on attach; daemon service needs only non-secret config — Spec 5 §6.1); #11 spike retention (keep `spike/` marked experimental — Spec 5 §6.7).
 - `docs/roadmap.md`: check off completed Spec 5 checkboxes: user-service deployment documented; state-dir/log retention/redaction; restart/reboot recovery; version support; spike artifact retention. Leave "End-to-end acceptance checklist execution, including manual real-extension click-through..." unchecked and update Spec 5 phase row to "In progress — automated hardening/docs complete; manual real-extension click-through pending".
 - `README.md`: add links to `docs/deployment.md`, `docs/compatibility.md`, `docs/verification/`; update status line to note Spec 5 hardening/docs complete pending manual real-extension click-through; mention log rotation and docs-only deployment.
 - `CLAUDE.md`: add deployment/compatibility/verification docs to the documentation map; keep concise, no policy changes.
@@ -620,7 +620,7 @@ Only remove `web-token`; do not kill or delete `bgs-probe/` while active extensi
 - [ ] **Step 5: Commit**
 
 ```bash
-git add docs/verification/spec5-acceptance.md docs/requirements.md docs/roadmap.md README.md CLAUDE.md spike/handoff.md CHANGELOG.md
+git add docs/verification/spec5-acceptance.md docs/requirements/requirements.md docs/roadmap.md README.md CLAUDE.md spike/handoff.md CHANGELOG.md
 git commit -m "docs: record Spec 5 automated verification and update docs"
 ```
 
@@ -632,7 +632,7 @@ git commit -m "docs: record Spec 5 automated verification and update docs"
 - Modify: `docs/verification/spec5-acceptance.md` (fill manual results)
 - Modify: `docs/roadmap.md` (final checkbox + Spec 5 Done status)
 - Modify: `README.md` (all specs complete status)
-- Optionally modify `spike/handoff.md` / `docs/requirements.md` if manual verification reveals issues.
+- Optionally modify `spike/handoff.md` / `docs/requirements/requirements.md` if manual verification reveals issues.
 
 **Interfaces:**
 - Requires the user at the VS Code UI; pause and give the user the exact steps before taking actions. Do not modify dotfiles; use backup/restore procedure.

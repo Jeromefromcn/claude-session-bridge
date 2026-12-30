@@ -5,7 +5,7 @@ protocol capture and prototype work; they are not the formal implementation cont
 
 Formal documents live under [`docs/`](../docs/):
 
-- [`docs/requirements.md`](../docs/requirements.md) — requirements and scope
+- [`docs/requirements/requirements.md`](../docs/requirements/requirements.md) — requirements and scope
 - [`docs/roadmap.md`](../docs/roadmap.md) — phased spec roadmap
 - [`docs/superpowers/specs/`](../docs/superpowers/specs/) — per-spec design docs
 - [`docs/superpowers/plans/`](../docs/superpowers/plans/) — implementation plans

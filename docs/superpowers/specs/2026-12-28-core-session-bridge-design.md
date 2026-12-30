@@ -4,7 +4,7 @@
 - Date: 2026-12-28
 - Branch: `spec1-core-session-bridge`
 - Covers: FR-1, FR-2, FR-3, FR-9.1–FR-9.3; NFR-1, NFR-5, parts of NFR-6/NFR-7
-- Source of truth: [requirements.md](../../requirements.md), [roadmap.md](../../roadmap.md)
+- Source of truth: [requirements.md](../../requirements/requirements.md), [roadmap.md](../../roadmap.md)
 - Evidence: [spike-capture-protocol.md](../../../spike/spike-capture-protocol.md),
   [spike-capture-evidence.md](../../../spike/spike-capture-evidence.md),
   [research-findings.md](../../../spike/research-findings.md),

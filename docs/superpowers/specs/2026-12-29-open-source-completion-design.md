@@ -2,7 +2,7 @@
 
 - Status: **approved (2026-12-29)**
 - Date: 2026-12-29
-- Source of truth: [requirements.md](../../requirements.md), [roadmap.md](../../roadmap.md)
+- Source of truth: [requirements.md](../../requirements/requirements.md), [roadmap.md](../../roadmap.md)
 - Related: [open-source static files design](2026-12-29-open-source-static-files-design.md)
 
 ## 1. Intent
@@ -92,7 +92,7 @@ to a small descriptive set, e.g. `claude-code`, `vscode-extension`,
   `README.md`, `CHANGELOG.md`, `docs/verification/open-source-completion.md`, this
   design doc, and its plan.
 - Does not touch production code under `src/`, `bin/`, `web/`, or archived `spike/`;
-  nor `docs/requirements.md`, `docs/roadmap.md`, or spawning/install flow. The only
+  nor `docs/requirements/requirements.md`, `docs/roadmap.md`, or spawning/install flow. The only
   `test/` change is adding `PATH: process.env.PATH` to raw attach payloads in
   `test/daemon-bridge.test.mjs` after the first CI run surfaced a runner PATH
   portability failure.

@@ -384,7 +384,7 @@ git commit -m "feat: update mobile web UI for token-free paginated history"
 ### Task 5: Requirements/docs amendments, manual verification, roadmap
 
 **Files:**
-- Modify: `docs/requirements.md:295-301,342-373,402-435,456-468`
+- Modify: `docs/requirements/requirements.md:295-301,342-373,402-435,456-468`
 - Modify: `CLAUDE.md` (hard constraints auth bullet)
 - Modify: `docs/roadmap.md:49,59,207-244`
 - Modify: `README.md`, `spike/handoff.md`
@@ -395,7 +395,7 @@ git commit -m "feat: update mobile web UI for token-free paginated history"
 
 - [ ] **Step 1: Apply §6.9 documentation amendments**
 
-- `docs/requirements.md`: rewrite FR-8.1, AC-7, NFR-2 per design §6.9 (loopback-only daemon, nginx TLS + auth for remote access, no daemon token, Host/Origin/JSON CSRF guards); mark open question 8 resolved with the same wording.
+- `docs/requirements/requirements.md`: rewrite FR-8.1, AC-7, NFR-2 per design §6.9 (loopback-only daemon, nginx TLS + auth for remote access, no daemon token, Host/Origin/JSON CSRF guards); mark open question 8 resolved with the same wording.
 - `CLAUDE.md`: update the "Auth for mobile UI" bullet to loopback-only daemon + nginx TLS/auth + no daemon token + CSRF guard.
 - `README.md` and `spike/handoff.md`: remove `cat .../web-token` instructions; state the daemon is loopback-only, remote access goes through the user's nginx TLS+auth reverse proxy preserving `Host` (`proxy_set_header Host $http_host`), and external hostnames must be listed in `CSB_WEB_ALLOWED_HOSTS`; note `web-token` is obsolete and no longer generated.
 - `docs/roadmap.md`: check off Spec 4 deliverables/phase progress after verification passes; keep Spec 5 unchecked.
@@ -418,7 +418,7 @@ Record commands, observed results, environment (Node version, fake vs real CLI, 
 Run `git status` and review diff; then:
 
 ```bash
-git add docs/requirements.md CLAUDE.md docs/roadmap.md README.md spike/handoff.md docs/verification/spec4-mobile-web-ui.md docs/superpowers/specs/2026-12-29-mobile-web-ui-design.md docs/superpowers/plans/2026-12-29-mobile-web-ui.md
+git add docs/requirements/requirements.md CLAUDE.md docs/roadmap.md README.md spike/handoff.md docs/verification/spec4-mobile-web-ui.md docs/superpowers/specs/2026-12-29-mobile-web-ui-design.md docs/superpowers/plans/2026-12-29-mobile-web-ui.md
 git commit -m "docs: record Spec 4 mobile web UI completion"
 ```
 

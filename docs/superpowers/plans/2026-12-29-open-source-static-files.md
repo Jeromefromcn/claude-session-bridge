@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Work on a new branch `oss-static-files` created from `main`; never commit to `main` unless instructed. One logical change per commit; commit messages in English and end with `Co-Authored-By: Claude Code <noreply@anthropic.com>`. Do not push unless instructed.
-- Static files only. Do not touch `src/`, `bin/`, `web/`, `test/`, `spike/`, `docs/requirements.md`, `docs/roadmap.md`, or the Spec 1/2 design/plan/verification docs.
+- Static files only. Do not touch `src/`, `bin/`, `web/`, `test/`, `spike/`, `docs/requirements/requirements.md`, `docs/roadmap.md`, or the Spec 1/2 design/plan/verification docs.
 - Do not add CI workflows, Dependabot, `install.sh`, systemd/deployment scripts, or ADR/lessons-learned series.
 - All committed text in English. No secrets or tokens anywhere. The only email allowed is the public maintainer address `jeromefromcn@gmail.com` in `SECURITY.md`.
 - License: MIT, `Copyright (c) 2026 Jerome Jiang`, same license text as `claude-code-notify/LICENSE`.

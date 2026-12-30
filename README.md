@@ -80,7 +80,7 @@ node src/daemon/main.mjs --web-bind 127.0.0.1 --web-port 3888
 
 ## Documentation
 
-- [docs/requirements.md](docs/requirements.md) — current requirements, scope, `/bgs` semantics, and open questions
+- [docs/requirements/requirements.md](docs/requirements/requirements.md) — current requirements, scope, `/bgs` semantics, and open questions
 - [docs/roadmap.md](docs/roadmap.md) — phased spec breakdown for implementation sessions
 - [docs/deployment.md](docs/deployment.md) — deployment topology, CLI/env contract, systemd/nginx reference snippets, operations, restart policy, secrets hygiene
 - [docs/compatibility.md](docs/compatibility.md) — Node/extension/CLI support range, upgrade/re-capture process, offline check

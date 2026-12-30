@@ -3,7 +3,7 @@
 - Status: **approved (2026-12-28)**
 - Date: 2026-12-28
 - Covers: FR-4, FR-9.2, pending-state parts of FR-2.4; NFR-1, NFR-6
-- Source of truth: [requirements.md](../../requirements.md), [roadmap.md](../../roadmap.md)
+- Source of truth: [requirements.md](../../requirements/requirements.md), [roadmap.md](../../roadmap.md)
 - Evidence: [spike-capture-protocol.md](../../../spike/spike-capture-protocol.md),
   [spike-capture-evidence.md](../../../spike/spike-capture-evidence.md),
   [research-findings.md](../../../spike/research-findings.md)
