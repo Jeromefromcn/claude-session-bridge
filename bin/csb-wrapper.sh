@@ -10,8 +10,7 @@ if [ -r "$__csb_direnv_load" ]; then
 fi
 unset __csb_direnv_load
 
-# Offline/privacy defaults: no telemetry, auto-update, or nonessential traffic.
-export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-1}"
+# Telemetry/auto-update defaults; nonessential-traffic control stays caller-side.
 export DISABLE_TELEMETRY="${DISABLE_TELEMETRY:-1}"
 export DISABLE_AUTOUPDATER="${DISABLE_AUTOUPDATER:-1}"
 

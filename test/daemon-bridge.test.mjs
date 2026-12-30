@@ -89,7 +89,7 @@ function readState(stateFile) {
 }
 
 class TestClient {
-  constructor({ socketPath, stateFile, args, realBinary = fakeWorkerPath, env = {}, autostart = false, stateDir }) {
+  constructor({ socketPath, stateFile, args, realBinary = fakeWorkerPath, env = {}, autostart = false, stateDir, unsetEnv = [] }) {
     this.frames = [];
     this.stderr = '';
     this.waiters = [];
@@ -97,17 +97,19 @@ class TestClient {
     this.exitPromise = new Promise((resolve) => {
       this.exitResolve = resolve;
     });
+    const childEnv = {
+      ...process.env,
+      CSB_SOCKET: socketPath,
+      CSB_DAEMON_AUTOSTART: autostart ? '1' : '0',
+      ...(stateDir ? { CSB_STATE_DIR: stateDir } : {}),
+      CSB_DIRENV_LOAD: path.join('/nonexistent', 'csb-direnv-load.sh'),
+      CSB_NODE: process.execPath,
+      FAKE_STATE_FILE: stateFile,
+      ...env,
+    };
+    for (const key of unsetEnv) delete childEnv[key];
     this.proc = spawn('/bin/bash', [wrapperPath, realBinary, ...args], {
-      env: {
-        ...process.env,
-        CSB_SOCKET: socketPath,
-        CSB_DAEMON_AUTOSTART: autostart ? '1' : '0',
-        ...(stateDir ? { CSB_STATE_DIR: stateDir } : {}),
-        CSB_DIRENV_LOAD: path.join('/nonexistent', 'csb-direnv-load.sh'),
-        CSB_NODE: process.execPath,
-        FAKE_STATE_FILE: stateFile,
-        ...env,
-      },
+      env: childEnv,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdoutBuffer = '';
@@ -1587,7 +1589,7 @@ test('client end_session request is intercepted and not forwarded to the worker'
   await c1.waitExit();
 });
 
-test('wrapper sets offline defaults for nonessential traffic, telemetry, and auto-update', async (t) => {
+test('wrapper leaves nonessential traffic unset and keeps telemetry and autoupdate defaults', async (t) => {
   const daemon = await startDaemon(t);
   const stateFile = path.join(daemon.dir, 'state.ndjson');
   t.after(() => {
@@ -1598,11 +1600,8 @@ test('wrapper sets offline defaults for nonessential traffic, telemetry, and aut
     socketPath: daemon.socketPath,
     stateFile,
     args: ['--setting-sources=local'],
-    env: {
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '',
-      DISABLE_TELEMETRY: '',
-      DISABLE_AUTOUPDATER: '',
-    },
+    env: {},
+    unsetEnv: ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'DISABLE_TELEMETRY', 'DISABLE_AUTOUPDATER'],
   });
   t.after(() => c.kill());
   await initializeClient(c, 'init-1');
@@ -1610,12 +1609,37 @@ test('wrapper sets offline defaults for nonessential traffic, telemetry, and aut
   await c.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'pid result');
   const start = readState(stateFile).find((item) => item.event === 'start');
   assert.deepEqual(start.envFlags, {
-    disableNonessentialTraffic: '1',
+    disableNonessentialTraffic: null,
     disableTelemetry: '1',
     disableAutoupdater: '1',
   });
   c.endInput();
   await c.waitExit();
+});
+
+test('wrapper passes through caller nonessential traffic values unchanged', async (t) => {
+  const daemon = await startDaemon(t);
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  for (const value of ['0', '1']) {
+    const stateFile = path.join(daemon.dir, `state-${value}.ndjson`);
+    const c = new TestClient({
+      socketPath: daemon.socketPath,
+      stateFile,
+      args: ['--setting-sources=local'],
+      env: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: value },
+    });
+    t.after(() => c.kill());
+    await initializeClient(c, `init-${value}`);
+    c.send(userFrame('pid'));
+    await c.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'pid result');
+    const start = readState(stateFile).find((item) => item.event === 'start');
+    assert.equal(start.envFlags.disableNonessentialTraffic, value);
+    c.endInput();
+    await c.waitExit();
+  }
 });
 
 test('concurrent daemons recover one stale lock and socket owner', async (t) => {
