@@ -86,3 +86,14 @@ test('resolveResumeCwd applies cross-cwd policy and mismatch flag', () => {
   assert.deepEqual(resolveResumeCwd('/s', '/s', false), { cwd: '/s', mismatch: false });
   assert.deepEqual(resolveResumeCwd('/s', '/a', true), { cwd: '/a', mismatch: true });
 });
+
+test('diffRelevantEnv ignores SSH and session plumbing variables', () => {
+  const base = { ANTHROPIC_BASE_URL: 'http://router' };
+  assert.deepEqual(
+    diffRelevantEnv(
+      { ...base, SSH_CLIENT: 'a 1 22', SSH_CONNECTION: 'a 1 b 22', XDG_SESSION_ID: '1' },
+      { ...base, SSH_CLIENT: 'c 2 22', SSH_CONNECTION: 'c 2 d 22', XDG_SESSION_ID: '2' },
+    ),
+    [],
+  );
+});

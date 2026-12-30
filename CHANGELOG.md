@@ -56,6 +56,10 @@ All notable changes to this project are documented here. Format follows
   daemon spawn; handshake errors still fail without fallback.
 
 ### Fixed
+- Ignore `SSH_CLIENT`, `SSH_CONNECTION`, and `XDG_SESSION_ID` plumbing env changes on
+  reattach so SSH/session reconnects do not trigger spurious worker restarts; skip
+  reviving a dead worker while the daemon is shutting down; cover `ECONNREFUSED`
+  stale-socket wrapper fallback with a test.
 - Answered prompts broadcast `control_cancel_request` to all clients, including the
   answering client, so replayed prompts clear after reload.
 - Replayed extension `AskUserQuestion` answer text is converted to a canonical

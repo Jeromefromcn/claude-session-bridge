@@ -4010,3 +4010,83 @@ test('wrapper fallback exits when child dies by an ignored signal', async (t) =>
   assert.equal(code, 141);
   assert.equal((w.stderr().match(/running without bridge features/g) || []).length, 1);
 });
+
+test('wrapper falls back when the daemon socket is stale and connection is refused', async (t) => {
+  const dir = makeTempDir();
+  const socketPath = path.join(dir, 'stale.sock');
+  const marker = path.join(dir, 'child-started');
+  const listenerScript = `
+    const net = require('node:net');
+    const server = net.createServer(() => {});
+    server.listen(process.argv[1], () => process.stdout.write('ready\\n'));
+  `;
+  const listener = spawn(process.execPath, ['-e', listenerScript, socketPath], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  t.after(() => {
+    try { listener.kill('SIGKILL'); } catch { /* ignore */ }
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  await new Promise((resolve, reject) => {
+    let out = '';
+    listener.stdout.on('data', (chunk) => {
+      out += chunk.toString('utf8');
+      if (out.includes('ready')) resolve();
+    });
+    listener.once('error', reject);
+    listener.once('exit', (code) => {
+      if (code !== null) reject(new Error(`listener exited early: ${code}`));
+    });
+  });
+  assert.ok(fs.existsSync(socketPath));
+  listener.kill('SIGKILL');
+  await new Promise((resolve) => listener.once('exit', resolve));
+  assert.ok(fs.existsSync(socketPath), 'stale socket file should remain after SIGKILL');
+
+  const w = spawnFallbackWrapper(t, {
+    args: ['--echo'],
+    env: { CSB_SOCKET: socketPath, FALLBACK_MARKER: marker },
+  });
+  const input = Buffer.from('{"type":"user","message":"stale-socket"}\n', 'utf8');
+  w.proc.stdin.write(input);
+  w.proc.stdin.end();
+  const { code, signal } = await w.closed;
+  assert.equal(signal, null);
+  assert.equal(code, 0);
+  assert.deepEqual(w.stdout(), input);
+  assert.equal((w.stderr().match(/running without bridge features/g) || []).length, 1);
+  assert.ok(fs.existsSync(marker));
+});
+
+test('reviveWithResume is skipped when the daemon is shutting down', async (t) => {
+  const dir = makeTempDir();
+  const stateFile = path.join(dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  const logs = [];
+  const daemonStub = {
+    maxLineBytes: 1024 * 1024,
+    shuttingDown: true,
+    log: (message) => logs.push(message),
+  };
+  const session = new Session(daemonStub, {
+    id: 's1',
+    realBinary: fakeWorkerPath,
+    args: ['--setting-sources=local'],
+    cwd: dir,
+    env: { FAKE_STATE_FILE: stateFile },
+    providerSessionId: 'provider-1',
+  });
+  const result = session.reviveWithResume({
+    realBinary: fakeWorkerPath,
+    args: ['--setting-sources=local'],
+    env: { FAKE_STATE_FILE: stateFile, CSB_TEST_MARKER: 'new' },
+    cwd: dir,
+  });
+  assert.equal(result, false);
+  assert.equal(session.alive, false);
+  await delay(100);
+  assert.equal(readState(stateFile).filter((item) => item.event === 'start').length, 0);
+  assert.ok(logs.some((line) => line.includes('worker_revive_skipped') && line.includes('reason=daemon_stopping')));
+});

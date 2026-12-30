@@ -408,6 +408,10 @@ export class Session {
   } = {}) {
     if (this.alive) return false;
     if (!this.providerSessionId) return false;
+    if (this.daemon.shuttingDown) {
+      this.daemon.log(`worker_revive_skipped session=${this.id} reason=daemon_stopping`);
+      return false;
+    }
     for (const conn of this.clients.values()) {
       if (conn.session === this) conn.session = null;
     }
