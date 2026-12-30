@@ -1,4 +1,4 @@
-export const RESUME_ACROSS_CWD = false;
+export const RESUME_ACROSS_CWD = true;
 
 export const IGNORED_ENV_KEYS = Object.freeze([
   'PWD',
