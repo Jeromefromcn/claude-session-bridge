@@ -3645,3 +3645,152 @@ test('transcript-location env changes do not trigger restart and are preserved o
   c3.endInput();
   await c3.waitExit();
 });
+
+const fallbackChildPath = path.join(__dirname, 'fixtures', 'fallback-child.mjs');
+
+function spawnFallbackWrapper(t, { args = [], env = {} }) {
+  const dir = makeTempDir();
+  const socketPath = path.join(dir, 'missing.sock');
+  const stdoutChunks = [];
+  let stderr = '';
+  const proc = spawn('/bin/bash', [wrapperPath, fallbackChildPath, ...args], {
+    env: {
+      ...process.env,
+      CSB_SOCKET: socketPath,
+      CSB_DAEMON_AUTOSTART: '0',
+      CSB_STATE_DIR: dir,
+      CSB_DIRENV_LOAD: '/nonexistent/csb-direnv-load.sh',
+      CSB_NODE: process.execPath,
+      ...env,
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  proc.stdout.on('data', (chunk) => stdoutChunks.push(chunk));
+  proc.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8'); });
+  const closed = new Promise((resolve) => {
+    proc.on('close', (code, signal) => resolve({ code, signal }));
+  });
+  t.after(() => {
+    try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  return {
+    dir,
+    socketPath,
+    proc,
+    closed,
+    stdout: () => Buffer.concat(stdoutChunks),
+    stderr: () => stderr,
+  };
+}
+
+test('wrapper falls back to direct exec when daemon missing and autostart disabled', async (t) => {
+  const marker = path.join(makeTempDir(), 'child-started');
+  t.after(() => {
+    try { fs.rmSync(path.dirname(marker), { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  const w = spawnFallbackWrapper(t, { args: ['--echo'], env: { FALLBACK_MARKER: marker } });
+  const input = Buffer.from('{"type":"user","message":"early"}\r\n\n{"x":1}\n', 'utf8');
+  w.proc.stdin.write(input);
+  w.proc.stdin.end();
+  const { code, signal } = await w.closed;
+  assert.equal(signal, null);
+  assert.equal(code, 0);
+  assert.deepEqual(w.stdout(), input);
+  const stderr = w.stderr();
+  assert.equal((stderr.match(/running without bridge features/g) || []).length, 1);
+  assert.ok(!stderr.includes('failed to connect to daemon'));
+  assert.ok(!fs.existsSync(w.socketPath));
+  assert.ok(!fs.existsSync(`${w.socketPath}.lock`));
+  assert.ok(fs.existsSync(marker));
+});
+
+test('wrapper fallback propagates child exit code', async (t) => {
+  const w = spawnFallbackWrapper(t, { args: ['--echo'], env: { FALLBACK_EXIT_CODE: '7' } });
+  w.proc.stdin.end();
+  const { code, signal } = await w.closed;
+  assert.equal(signal, null);
+  assert.equal(code, 7);
+  assert.equal((w.stderr().match(/running without bridge features/g) || []).length, 1);
+});
+
+test('wrapper fallback propagates child signal death as same signal', async (t) => {
+  const w = spawnFallbackWrapper(t, { args: ['--self-signal', 'SIGTERM'] });
+  w.proc.stdin.write('{"type":"ping"}\n');
+  const { code, signal } = await w.closed;
+  assert.equal(code, null);
+  assert.equal(signal, 'SIGTERM');
+  assert.equal((w.stderr().match(/running without bridge features/g) || []).length, 1);
+});
+
+test('wrapper fallback forwards SIGTERM to child', async (t) => {
+  const w = spawnFallbackWrapper(t, { args: ['--term-marker'] });
+  await waitFor(() => w.stderr().includes('child-ready'), 3000, 'fallback child ready');
+  w.proc.kill('SIGTERM');
+  const { code, signal } = await w.closed;
+  assert.equal(signal, null);
+  assert.equal(code, 0);
+  assert.match(w.stderr(), /child-got-sigterm/);
+  assert.equal((w.stderr().match(/running without bridge features/g) || []).length, 1);
+});
+
+test('wrapper fallback preserves input ended before connection failure', async (t) => {
+  const w = spawnFallbackWrapper(t, { args: ['--echo'] });
+  const input = Buffer.from('{"type":"control_request"}\n', 'utf8');
+  w.proc.stdin.write(input);
+  w.proc.stdin.end();
+  const { code, signal } = await w.closed;
+  assert.equal(signal, null);
+  assert.equal(code, 0);
+  assert.deepEqual(w.stdout(), input);
+});
+
+test('wrapper does not fall back when daemon handshake returns an error', async (t) => {
+  const dir = makeTempDir();
+  const socketPath = path.join(dir, 'sock');
+  const marker = path.join(dir, 'child-started');
+  const server = net.createServer((socket) => {
+    socket.write(`${JSON.stringify({ type: 'error', message: 'protocol mismatch' })}\n`);
+  });
+  await new Promise((resolve) => server.listen(socketPath, resolve));
+  t.after(() => {
+    try { server.close(); } catch { /* ignore */ }
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  const w = spawnFallbackWrapper(t, {
+    args: ['--echo'],
+    env: { CSB_SOCKET: socketPath, FALLBACK_MARKER: marker },
+  });
+  const { code } = await w.closed;
+  assert.equal(code, 1);
+  assert.equal(w.stdout().length, 0);
+  assert.match(w.stderr(), /csb-bridge:/);
+  assert.ok(!w.stderr().includes('running without bridge features'));
+  assert.ok(!fs.existsSync(marker));
+});
+
+test('wrapper enforces CSB_MAX_LINE_BYTES without falling back when connected', async (t) => {
+  const dir = makeTempDir();
+  const socketPath = path.join(dir, 'sock');
+  const marker = path.join(dir, 'child-started');
+  const sockets = [];
+  const server = net.createServer((socket) => {
+    sockets.push(socket);
+  });
+  await new Promise((resolve) => server.listen(socketPath, resolve));
+  t.after(() => {
+    for (const socket of sockets) socket.destroy();
+    try { server.close(); } catch { /* ignore */ }
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  const w = spawnFallbackWrapper(t, {
+    args: ['--echo'],
+    env: { CSB_SOCKET: socketPath, CSB_MAX_LINE_BYTES: '16', FALLBACK_MARKER: marker },
+  });
+  w.proc.stdin.write(Buffer.from('x'.repeat(32), 'utf8'));
+  const { code } = await w.closed;
+  assert.equal(code, 1);
+  assert.match(w.stderr(), /input line exceeded/);
+  assert.equal(w.stdout().length, 0);
+  assert.ok(!fs.existsSync(marker));
+});

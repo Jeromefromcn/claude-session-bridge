@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
@@ -43,6 +44,11 @@ let pendingStdinBytes = 0;
 let stdinBuffer = '';
 let socketBuffer = '';
 let exitCode = 1;
+let inputMode = 'buffering';
+let stdinDecoder = null;
+const preDecisionChunks = [];
+let preDecisionBytes = 0;
+let fallbackChild = null;
 
 function sanitizedEnv(env) {
   const out = {};
@@ -126,6 +132,7 @@ function connectOnce() {
     const conn = net.connect(socketPath);
     const onError = (err) => {
       conn.removeListener('connect', onConnect);
+      conn.destroy();
       reject(err);
     };
     const onConnect = () => {
@@ -241,10 +248,8 @@ function handleStdinLine(line) {
   sendClientFrame(line.endsWith('\r') ? line.slice(0, -1) : line);
 }
 
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', (chunk) => {
-  if (finishing) return;
-  stdinBuffer += chunk;
+function feedBridgedText(text) {
+  stdinBuffer += text;
   let newlineIndex;
   while ((newlineIndex = stdinBuffer.indexOf('\n')) >= 0) {
     const line = stdinBuffer.slice(0, newlineIndex);
@@ -261,11 +266,9 @@ process.stdin.on('data', (chunk) => {
     stdinBuffer = '';
     failOversizedInput();
   }
-});
+}
 
-function handleStdinEnd() {
-  if (stdinEnded) return;
-  stdinEnded = true;
+function completeBridgedStdinEnd() {
   if (stdinBuffer.trim()) {
     handleStdinLine(stdinBuffer);
     stdinBuffer = '';
@@ -277,11 +280,75 @@ function handleStdinEnd() {
   finish(0);
 }
 
+function startFallback() {
+  inputMode = 'fallback';
+  process.stderr.write(
+    `csb-bridge: daemon unavailable at ${socketPath}; running without bridge features (no persistence, no web UI, no /bgs, no shared prompts)\n`,
+  );
+  const child = spawn(realBinary, cliArgs, {
+    cwd: process.cwd(),
+    env: process.env,
+    stdio: ['pipe', 'inherit', 'inherit'],
+  });
+  fallbackChild = child;
+  child.stdin.on('error', () => {});
+  child.on('error', (err) => {
+    process.stderr.write(`csb-bridge: fallback exec failed: ${err.message}\n`);
+    process.exit(err.code === 'ENOENT' ? 127 : 1);
+  });
+  for (const chunk of preDecisionChunks) child.stdin.write(chunk);
+  preDecisionChunks.length = 0;
+  preDecisionBytes = 0;
+  if (stdinEnded) child.stdin.end();
+  child.on('exit', (code, signal) => {
+    if (signal) {
+      for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.removeAllListeners(sig);
+      try {
+        process.kill(process.pid, signal);
+      } catch {
+        process.exit(1);
+      }
+    } else {
+      process.exit(code ?? 1);
+    }
+  });
+}
+
+process.stdin.on('data', (chunk) => {
+  if (finishing) return;
+  if (inputMode === 'buffering') {
+    preDecisionChunks.push(chunk);
+    preDecisionBytes += chunk.length;
+    if (preDecisionBytes > maxLineBytes) {
+      process.stderr.write(`csb-bridge: input line exceeded ${maxLineBytes} bytes\n`);
+      process.exit(1);
+    }
+    return;
+  }
+  if (inputMode === 'bridged') {
+    feedBridgedText(stdinDecoder.write(chunk));
+    return;
+  }
+  fallbackChild?.stdin.write(chunk);
+});
+
+function handleStdinEnd() {
+  if (stdinEnded) return;
+  stdinEnded = true;
+  if (inputMode === 'buffering') return;
+  if (inputMode === 'fallback') {
+    try { fallbackChild?.stdin.end(); } catch { /* ignore */ }
+    return;
+  }
+  completeBridgedStdinEnd();
+}
+
 process.stdin.on('end', handleStdinEnd);
 process.stdin.on('close', handleStdinEnd);
-process.stdin.on('error', () => handleStdinEnd());
+process.stdin.on('error', handleStdinEnd);
 
 process.stdout.on('error', (err) => {
+  if (inputMode === 'fallback') return;
   if (err.code === 'EPIPE') {
     // Extension closed its read end; detach but keep the daemon session alive.
     if (attached) sendMessage({ type: 'detach' });
@@ -292,6 +359,10 @@ process.stderr.on('error', () => {});
 
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
   process.on(signal, () => {
+    if (inputMode === 'fallback') {
+      try { fallbackChild?.kill(signal); } catch { /* ignore */ }
+      return;
+    }
     if (attached) sendMessage({ type: 'detach' });
     finish(0);
   });
@@ -299,10 +370,20 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
 
 connectToDaemon()
   .then((conn) => {
+    inputMode = 'bridged';
+    stdinDecoder = new StringDecoder('utf8');
+    for (const chunk of preDecisionChunks) feedBridgedText(stdinDecoder.write(chunk));
+    preDecisionChunks.length = 0;
+    preDecisionBytes = 0;
     wireSocket(conn);
     begin();
+    if (stdinEnded) completeBridgedStdinEnd();
   })
   .catch((err) => {
+    if (!autostart && (err.code === 'ENOENT' || err.code === 'ECONNREFUSED')) {
+      startFallback();
+      return;
+    }
     process.stderr.write(`csb-bridge: failed to connect to daemon at ${socketPath}: ${err.message}\n`);
     process.exit(1);
   });
