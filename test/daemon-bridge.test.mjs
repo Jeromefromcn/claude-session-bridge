@@ -803,7 +803,7 @@ test('worker exit clears pending and initialized state and records workerExit', 
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH, DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1' },
   });
   await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'raw attach_ok');
 
@@ -947,7 +947,7 @@ test('dead session without provider id refuses revive', async (t) => {
     realBinary: fakeWorkerPath,
     args: ['--setting-sources=local'],
     cwd: repoRoot,
-    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH, DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1' },
   });
   const attachOk = await raw1.waitFor((message) => message.type === 'attach_ok', 5000, 'attach_ok');
   const daemonSessionId = attachOk.sessionId;
@@ -980,7 +980,7 @@ test('dead session without provider id refuses revive', async (t) => {
     realBinary: fakeWorkerPath,
     args: ['--resume', daemonSessionId],
     cwd: repoRoot,
-    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH, DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1' },
   });
   const errorMessage = await raw2.waitFor((message) => message.type === 'error', 5000, 'revive refused error');
   assert.match(errorMessage.message, /resume/i);
@@ -1110,7 +1110,7 @@ test('pending control request is replayed after reattach initialize response', a
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH, DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1' },
   });
   await c2.waitFor((message) => message.type === 'attach_ok', 5000, 'attach_ok');
   await delay(150);
@@ -1235,7 +1235,7 @@ test('malformed and unknown frames pass through without corrupting streams', asy
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH, DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1' },
   });
   await raw2.waitFor((message) => message.type === 'attach_ok', 5000, 'attach_ok');
   raw2.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-raw-9')) });
@@ -1832,7 +1832,7 @@ test('revive detaches lingering clients from a dead worker session', async (t) =
     realBinary: fakeWorkerPath,
     args: ['--setting-sources=local'],
     cwd: repoRoot,
-    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH, DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1' },
   });
   const attachOk1 = await raw1.waitFor((message) => message.type === 'attach_ok', 5000, 'first attach_ok');
   raw1.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-1')) });
@@ -1854,7 +1854,7 @@ test('revive detaches lingering clients from a dead worker session', async (t) =
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH, DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1' },
   });
   const attachOk2 = await raw2.waitFor((message) => message.type === 'attach_ok', 5000, 'second attach_ok');
   assert.equal(attachOk2.sessionId, attachOk1.sessionId);
@@ -1875,7 +1875,7 @@ test('revive detaches lingering clients from a dead worker session', async (t) =
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH, DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1' },
   });
   await waitFor(
     () => raw1.messages.filter((message) => message.type === 'attach_ok').length >= 2,
@@ -2194,7 +2194,7 @@ test('two clients attaching to a session with a pending request both get replay 
       realBinary: fakeWorkerPath,
       args: ['--resume', providerId],
       cwd: repoRoot,
-      env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+      env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH, DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1' },
     });
     await raw.waitFor((message) => message.type === 'attach_ok', 5000, `${label} attach_ok`);
     raw.send({ type: 'client_frame', frame: JSON.stringify(initFrame(`init-raw-${label}`)) });
@@ -2317,7 +2317,7 @@ test('AskUserQuestion accepts only structured answers and first valid response w
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH, DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1' },
   });
   await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'raw attach_ok');
   raw.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-raw')) });
@@ -2493,7 +2493,7 @@ test('control_cancel_request clears pending, emits canceled, and ignores late re
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH, DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1' },
   });
   await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'raw attach_ok');
   raw.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-raw')) });
@@ -2637,7 +2637,7 @@ test('list_pending returns canonical views on attached and unattached connection
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH, DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1' },
   });
   await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'raw attach_ok');
   raw.send({ type: 'list_pending', request_id: 'lp-attached', sessionId });
@@ -3495,7 +3495,7 @@ test('restartWorkerForAttach skips restart when provider session id is missing',
   const result = await session.restartWorkerForAttach({
     realBinary: fakeWorkerPath,
     args: [],
-    env: { CSB_TEST_MARKER: 'x' },
+    env: { CSB_TEST_MARKER: 'x', PATH: process.env.PATH },
     cwd: dir,
   });
   assert.equal(result, false);
@@ -3955,7 +3955,7 @@ test('client closing during restart is not attached to the replacement worker', 
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH, CSB_TEST_MARKER: 'new' },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH, DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1', CSB_TEST_MARKER: 'new' },
   });
   raw.socket.end();
   await waitFor(() => readState(stateFile).filter((item) => item.event === 'start').length === 2, 5000, 'replacement start');
@@ -3982,7 +3982,7 @@ test('restart is aborted when the daemon is shutting down', async (t) => {
     realBinary: fakeWorkerPath,
     args: ['--setting-sources=local'],
     cwd: dir,
-    env: { FAKE_STATE_FILE: stateFile, CSB_TEST_MARKER: 'old' },
+    env: { FAKE_STATE_FILE: stateFile, CSB_TEST_MARKER: 'old', PATH: process.env.PATH },
     providerSessionId: 'p1',
   });
   t.after(() => session.stop());
@@ -3991,7 +3991,7 @@ test('restart is aborted when the daemon is shutting down', async (t) => {
   const restarting = session.restartWorkerForAttach({
     realBinary: fakeWorkerPath,
     args: ['--setting-sources=local'],
-    env: { FAKE_STATE_FILE: stateFile, CSB_TEST_MARKER: 'new' },
+    env: { FAKE_STATE_FILE: stateFile, CSB_TEST_MARKER: 'new', PATH: process.env.PATH },
     cwd: dir,
   });
   daemonStub.shuttingDown = true;
@@ -4081,7 +4081,7 @@ test('reviveWithResume is skipped when the daemon is shutting down', async (t) =
   const result = session.reviveWithResume({
     realBinary: fakeWorkerPath,
     args: ['--setting-sources=local'],
-    env: { FAKE_STATE_FILE: stateFile, CSB_TEST_MARKER: 'new' },
+    env: { FAKE_STATE_FILE: stateFile, CSB_TEST_MARKER: 'new', PATH: process.env.PATH },
     cwd: dir,
   });
   assert.equal(result, false);
