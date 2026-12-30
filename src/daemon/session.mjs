@@ -130,6 +130,7 @@ export class Session {
     this.stderrTail = '';
     this.resumeCount = 0;
     this.restarting = false;
+    this.workerFinalize = null;
     this.lockChain = Promise.resolve();
   }
 
@@ -142,23 +143,49 @@ export class Session {
   terminateWorkerForRestart() {
     const worker = this.worker;
     if (!worker || !this.alive) return Promise.resolve();
-    if (worker.exitCode !== null || worker.signalCode !== null) return Promise.resolve();
+    const finalizeIfPending = () => {
+      if (this.worker === worker && this.alive && this.workerFinalize) this.workerFinalize();
+    };
+    if (worker.exitCode !== null || worker.signalCode !== null) {
+      finalizeIfPending();
+      return Promise.resolve();
+    }
     return new Promise((resolve) => {
       let settled = false;
+      let exited = false;
       let killTimer = null;
       let giveUpTimer = null;
+      let graceTimer = null;
+      const clearTimers = () => {
+        clearTimeout(killTimer);
+        clearTimeout(giveUpTimer);
+        clearTimeout(graceTimer);
+      };
       const finish = () => {
         if (settled) return;
         settled = true;
-        clearTimeout(killTimer);
-        clearTimeout(giveUpTimer);
+        clearTimers();
         resolve();
       };
-      worker.once('exit', finish);
+      worker.once('exit', () => {
+        exited = true;
+        if (this.worker !== worker || !this.alive) {
+          finish();
+          return;
+        }
+        graceTimer = setTimeout(() => {
+          finalizeIfPending();
+          finish();
+        }, 100);
+      });
+      worker.once('close', () => {
+        if (exited && (this.worker !== worker || !this.alive)) finish();
+      });
       this.daemon.log(`worker_stop_requested session=${this.id} signal=SIGTERM`);
       try {
         worker.kill('SIGTERM');
       } catch {
+        finalizeIfPending();
         finish();
         return;
       }
@@ -172,7 +199,10 @@ export class Session {
           // Ignore; giveUpTimer settles the wait.
         }
       }, 2000);
-      giveUpTimer = setTimeout(finish, 4000);
+      giveUpTimer = setTimeout(() => {
+        finalizeIfPending();
+        finish();
+      }, 4000);
     });
   }
 
@@ -181,9 +211,16 @@ export class Session {
       this.daemon.log(`worker_restart_skipped session=${this.id} reason=no_provider_session_id`);
       return false;
     }
+    const abortIfShuttingDown = () => {
+      if (!this.daemon.shuttingDown) return false;
+      this.daemon.log(`worker_restart_aborted session=${this.id} reason=daemon_stopping`);
+      return true;
+    };
+    if (abortIfShuttingDown()) return false;
     this.restarting = true;
     try {
       await this.terminateWorkerForRestart();
+      if (abortIfShuttingDown()) return false;
       for (const key of diffTranscriptEnv(this.env, env)) {
         this.daemon.log(`transcript_env_mismatch session=${this.id} name=${key}`);
       }
@@ -280,6 +317,7 @@ export class Session {
       this.worker = null;
       this.workerPid = null;
       this.workerExit = { code, signal, at: Date.now() };
+      this.workerFinalize = null;
       this.initialized = false;
       this.initRequestIds.clear();
       const exitNow = Date.now();
@@ -305,6 +343,7 @@ export class Session {
       this.daemon.log(`worker_exit session=${this.id} code=${code} signal=${signal}`);
       this.broadcast({ type: 'worker_exit', code, signal });
     };
+    this.workerFinalize = () => finishWorker(worker.exitCode, worker.signalCode);
 
     const handleOverflow = () => {
       if (overflowed || exited) return;

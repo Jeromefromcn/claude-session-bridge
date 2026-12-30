@@ -426,7 +426,7 @@ Amend `requirements.md`: NFR-3 and §5.1 now say nonessential traffic is not ena
 Run: `node --test test/*.test.mjs` and `npm test`
 Expected: all PASS, no skipped new tests.
 
-- [x] **Step 4: Run real-extension verification (manual)**
+- [ ] **Step 4: Run real-extension verification (manual)** (pending — requires user interaction with the VS Code extension; see verification record)
 
 Record under `docs/verification/change-2026-12-30-wrapper-compatibility.md`:
 - New chat + `/bgs` + pending permission prompt works; worker env has `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` absent (unless set via direnv) and telemetry/autoupdate defaults present.

@@ -5,6 +5,7 @@
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { spawn } from 'node:child_process';
 
 const args = process.argv.slice(2);
 const stateFile = process.env.FAKE_STATE_FILE || '';
@@ -30,6 +31,16 @@ function parseArgValue(name) {
     if (args[i].startsWith(`${name}=`)) return args[i].slice(name.length + 1);
   }
   return null;
+}
+
+if (process.env.FAKE_GRANDCHILD_MS) {
+  const ms = Number(process.env.FAKE_GRANDCHILD_MS);
+  if (Number.isFinite(ms) && ms > 0) {
+    const grandchild = spawn(process.execPath, ['-e', `setTimeout(() => {}, ${ms})`], {
+      stdio: ['ignore', 'inherit', 'inherit'],
+    });
+    grandchild.unref();
+  }
 }
 
 const resumeId = parseArgValue('--resume');

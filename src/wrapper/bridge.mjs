@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { spawn } from 'node:child_process';
@@ -303,11 +304,15 @@ function startFallback() {
   child.on('exit', (code, signal) => {
     if (signal) {
       for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.removeAllListeners(sig);
+      const signalNumber = os.constants.signals?.[signal];
+      const exitWithSignalCode = Number.isInteger(signalNumber) ? 128 + signalNumber : 1;
       try {
         process.kill(process.pid, signal);
       } catch {
-        process.exit(1);
+        process.exit(exitWithSignalCode);
+        return;
       }
+      setTimeout(() => process.exit(exitWithSignalCode), 100);
     } else {
       process.exit(code ?? 1);
     }

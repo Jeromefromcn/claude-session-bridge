@@ -3648,12 +3648,12 @@ test('transcript-location env changes do not trigger restart and are preserved o
 
 const fallbackChildPath = path.join(__dirname, 'fixtures', 'fallback-child.mjs');
 
-function spawnFallbackWrapper(t, { args = [], env = {} }) {
+function spawnFallbackWrapper(t, { args = [], env = {}, realBinary = fallbackChildPath }) {
   const dir = makeTempDir();
   const socketPath = path.join(dir, 'missing.sock');
   const stdoutChunks = [];
   let stderr = '';
-  const proc = spawn('/bin/bash', [wrapperPath, fallbackChildPath, ...args], {
+  const proc = spawn('/bin/bash', [wrapperPath, realBinary, ...args], {
     env: {
       ...process.env,
       CSB_SOCKET: socketPath,
@@ -3793,4 +3793,220 @@ test('wrapper enforces CSB_MAX_LINE_BYTES without falling back when connected', 
   assert.match(w.stderr(), /input line exceeded/);
   assert.equal(w.stdout().length, 0);
   assert.ok(!fs.existsSync(marker));
+});
+
+test('live env-change restart finalizes old worker even when a grandchild holds pipes', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--setting-sources=local'],
+    env: { CSB_TEST_MARKER: 'old', FAKE_GRANDCHILD_MS: '3000' },
+  });
+  t.after(() => c1.kill());
+  const init1 = await initializeClient(c1, 'init-1');
+  const providerId = init1.response.response.session_state.session_id;
+  c1.send(userFrame('perm please'));
+  const pendingFrame = await c1.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'can_use_tool',
+    5000,
+    'pending permission request',
+  );
+  const firstStart = readState(stateFile).find((item) => item.event === 'start');
+
+  const startedAt = Date.now();
+  const c2 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--resume', providerId],
+    env: { CSB_TEST_MARKER: 'new' },
+  });
+  t.after(() => c2.kill());
+  await initializeClient(c2, 'init-2');
+  const elapsed = Date.now() - startedAt;
+  assert.ok(elapsed < 1500, `restart took ${elapsed}ms waiting for old worker stdio close`);
+
+  const starts = readState(stateFile).filter((item) => item.event === 'start');
+  assert.equal(starts.length, 2);
+  assert.notEqual(starts[1].pid, firstStart.pid);
+  assert.equal(starts[1].envMarker, 'new');
+  const info = await getSessionInfo(daemon, providerId);
+  assert.equal(info.pendingRequests, 0);
+  assert.ok(!c2.frames.some((frame) => frame.type === 'control_request' && frame.request_id === pendingFrame.request_id));
+  const c1Exit = await c1.waitExit(3000);
+  assert.ok(c1Exit);
+  assert.match(daemon.readLog(), /worker_exit/);
+  c2.endInput();
+  await c2.waitExit();
+});
+
+test('live reattach with only a cwd change restarts worker using latest cwd', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  const dirA = fs.mkdtempSync(path.join(daemon.dir, 'a-'));
+  const dirB = fs.mkdtempSync(path.join(daemon.dir, 'b-'));
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--setting-sources=local'],
+    cwd: dirA,
+    env: { CSB_TEST_MARKER: 'same' },
+  });
+  t.after(() => c1.kill());
+  const init1 = await initializeClient(c1, 'init-1');
+  const providerId = init1.response.response.session_state.session_id;
+  c1.endInput();
+  await c1.waitExit();
+
+  const c2 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--resume', providerId],
+    cwd: dirB,
+    env: { CSB_TEST_MARKER: 'same' },
+  });
+  t.after(() => c2.kill());
+  await initializeClient(c2, 'init-2');
+  const starts = readState(stateFile).filter((item) => item.event === 'start');
+  assert.equal(starts.length, 2);
+  assert.equal(starts[1].cwd, dirB);
+  assert.match(daemon.readLog(), /worker_restart .*reason=cwd_changed/);
+  const info = await getSessionInfo(daemon, providerId);
+  assert.equal(info.cwd, dirB);
+  c2.endInput();
+  await c2.waitExit();
+});
+
+test('concurrent attaches during restart serialize to one restart', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--setting-sources=local'],
+    env: { CSB_TEST_MARKER: 'old' },
+  });
+  t.after(() => c1.kill());
+  const init1 = await initializeClient(c1, 'init-1');
+  const providerId = init1.response.response.session_state.session_id;
+  c1.endInput();
+  await c1.waitExit();
+
+  const c2 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--resume', providerId],
+    env: { CSB_TEST_MARKER: 'new' },
+  });
+  const c3 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--resume', providerId],
+    env: { CSB_TEST_MARKER: 'new' },
+  });
+  t.after(() => c2.kill());
+  t.after(() => c3.kill());
+  await Promise.all([initializeClient(c2, 'init-2'), initializeClient(c3, 'init-3')]);
+  const starts = readState(stateFile).filter((item) => item.event === 'start');
+  assert.equal(starts.length, 2);
+  assert.equal((daemon.readLog().match(/worker_restart/g) || []).length, 1);
+  c2.endInput();
+  c3.endInput();
+  await Promise.all([c2.waitExit(), c3.waitExit()]);
+});
+
+test('client closing during restart is not attached to the replacement worker', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--setting-sources=local'],
+    env: { CSB_TEST_MARKER: 'old' },
+  });
+  t.after(() => c1.kill());
+  const init1 = await initializeClient(c1, 'init-1');
+  const providerId = init1.response.response.session_state.session_id;
+  c1.endInput();
+  await c1.waitExit();
+
+  const raw = new ProtocolClient(daemon.socketPath);
+  t.after(() => raw.close());
+  raw.send({
+    type: 'attach',
+    protocol: 2,
+    realBinary: fakeWorkerPath,
+    args: ['--resume', providerId],
+    cwd: repoRoot,
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH, CSB_TEST_MARKER: 'new' },
+  });
+  raw.socket.end();
+  await waitFor(() => readState(stateFile).filter((item) => item.event === 'start').length === 2, 5000, 'replacement start');
+  await waitFor(() => daemon.readLog().includes('worker_restart'), 3000, 'worker_restart log');
+  const info = await getSessionInfo(daemon, providerId);
+  assert.equal(info.attachedClients, 0);
+  assert.equal(info.alive, true);
+});
+
+test('restart is aborted when the daemon is shutting down', async (t) => {
+  const dir = makeTempDir();
+  const stateFile = path.join(dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  const logs = [];
+  const daemonStub = {
+    maxLineBytes: 1024 * 1024,
+    shuttingDown: false,
+    log: (message) => logs.push(message),
+  };
+  const session = new Session(daemonStub, {
+    id: 's1',
+    realBinary: fakeWorkerPath,
+    args: ['--setting-sources=local'],
+    cwd: dir,
+    env: { FAKE_STATE_FILE: stateFile, CSB_TEST_MARKER: 'old' },
+    providerSessionId: 'p1',
+  });
+  t.after(() => session.stop());
+  session.startWorker();
+  await waitFor(() => readState(stateFile).filter((item) => item.event === 'start').length === 1, 3000, 'initial start');
+  const restarting = session.restartWorkerForAttach({
+    realBinary: fakeWorkerPath,
+    args: ['--setting-sources=local'],
+    env: { FAKE_STATE_FILE: stateFile, CSB_TEST_MARKER: 'new' },
+    cwd: dir,
+  });
+  daemonStub.shuttingDown = true;
+  const result = await restarting;
+  assert.equal(result, false);
+  assert.equal(readState(stateFile).filter((item) => item.event === 'start').length, 1);
+  assert.match(logs.join('\n'), /worker_restart_aborted/);
+});
+
+test('wrapper fallback exits when child dies by an ignored signal', async (t) => {
+  const sigpipeChildPath = path.join(__dirname, 'fixtures', 'sigpipe-child.sh');
+  const w = spawnFallbackWrapper(t, { realBinary: sigpipeChildPath });
+  const timeout = delay(2500).then(() => { throw new Error('wrapper did not exit after child SIGPIPE'); });
+  const { code, signal } = await Promise.race([w.closed, timeout]);
+  assert.equal(signal, null);
+  assert.equal(code, 141);
+  assert.equal((w.stderr().match(/running without bridge features/g) || []).length, 1);
 });
