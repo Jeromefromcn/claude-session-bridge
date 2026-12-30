@@ -79,3 +79,13 @@ Intentionally deferred: PID-reuse false positive on stale lock (Spec §4.1 requi
 ### Overall result
 
 **PASS** — automated suites green and manual real-extension checklist complete.
+
+### Amendment — 2026-12-30 (wrapper compatibility changes)
+
+Earlier PASS rows above record the environment at the time of that verification.
+Following [requirements-change-2026-12-30.md](../requirements/requirements-change-2026-12-30.md),
+the wrapper no longer exports `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`; that variable
+is caller-side (direnv/machine env), while `DISABLE_TELEMETRY=1` and
+`DISABLE_AUTOUPDATER=1` defaults remain. Reattach/revive use the latest attach
+environment per the wrapper compatibility design; see
+[change-2026-12-30-wrapper-compatibility.md](change-2026-12-30-wrapper-compatibility.md).

@@ -45,7 +45,7 @@ Environment variables:
 | `CSB_STATE_DIR` | wrapper/daemon | Override default state directory (`~/.local/state/claude-session-bridge`). |
 | `CSB_SOCKET` | wrapper/daemon | Override daemon socket path. |
 | `CSB_WEB_ALLOWED_HOSTS` | daemon web | Comma-separated allowlisted external `Host` names (e.g. `csb.example.ts.net`). |
-| `CSB_DAEMON_AUTOSTART=0` | wrapper | Disable wrapper auto-spawn; wrapper only connects to an existing daemon. |
+| `CSB_DAEMON_AUTOSTART=0` | wrapper | Disable wrapper auto-spawn; wrapper connects to an existing daemon and falls back to direct CLI execution (degraded, one stderr diagnostic) when the daemon is unreachable. |
 | `CSB_MAX_LINE_BYTES` | wrapper/daemon | Override maximum NDJSON line size (default 32 MiB; positive integer). |
 | `CSB_LOG_MAX_BYTES` | daemon logger | Active log file size limit before rotation (default 5 MiB; positive integer; invalid values fall back to default). |
 | `CSB_LOG_KEEP_FILES` | daemon logger | Number of rotated log files kept (default 3; positive integer; invalid values fall back to default). |
@@ -105,7 +105,19 @@ WantedBy=default.target
   the extension-attached wrapper env on each session; the daemon itself needs no router
   credentials.
 - Setting `CSB_DAEMON_AUTOSTART=0` avoids the wrapper auto-spawning an unmanaged daemon
-  while systemd manages the service.
+  while systemd manages the service; if the systemd daemon is unavailable, the wrapper
+  runs the real CLI directly in degraded mode (no persistence, web UI, `/bgs`, or shared
+  prompts) and prints one stderr diagnostic.
+- Worker environment comes from the extension-attached wrapper env. `DISABLE_TELEMETRY=1`
+  and `DISABLE_AUTOUPDATER=1` default in the wrapper; `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`
+  is not set by the wrapper (set it explicitly via direnv/machine env for strict offline
+  hardening; with `ANTHROPIC_BASE_URL` and Claude Code v2.1.319+ it removes the
+  auto-mode fallback classifier).
+- On a live reattach whose relevant env changed, the daemon restarts the worker with
+  `--resume` (pending prompts cleared as `worker_exit`, in-flight turn interrupted,
+  other attached windows receive `worker_exit`; `/bgs` state and history retained).
+  Volatile plumbing keys are ignored; `CLAUDE_CONFIG_DIR`/`HOME` changes never trigger
+  a restart and keep recorded values on resume. See `docs/compatibility.md`.
 - Actual unit files belong in `docker-gitops`.
 
 ## 5. nginx reference snippet
@@ -174,7 +186,10 @@ nginx/Tailscale URL for remote access.
 - If no daemon is listening on the socket, the wrapper spawns one detached with
   `--socket <socket> --log <state-dir>/daemon.log` and `stdio: 'ignore'`.
 - Set `CSB_DAEMON_AUTOSTART=0` (in the extension/direnv environment) when systemd owns
-  the daemon so the wrapper never starts a competing unmanaged daemon.
+  the daemon so the wrapper never starts a competing unmanaged daemon. If the daemon
+  is down, the wrapper falls back to direct CLI execution (degraded; stderr diagnostic
+  once, no `/bgs`/web UI/persistence/shared prompts); the fallback session is not
+  adopted when the daemon restarts.
 
 ### Log inspection
 

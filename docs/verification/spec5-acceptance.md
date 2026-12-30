@@ -153,3 +153,13 @@ host using the official extension (`2.1.358`) and the final daemon build.
 |---|---|---|
 | After reload, answering a replayed prompt did not clear the extension prompt until a second submit | Root cause 1: daemon excluded the answering connection from `control_cancel_request` broadcasts. Fix `d590e1f`: broadcast cancel to all clients. | Test updated/renamed (`answering or resolving a prompt cancels the prompt on all clients`); full suite green. |
 | Still required two submits because the extension webview reconstructs an unanswered `AskUserQuestion` from the transcript as a local replay card in addition to the daemon-replayed live `control_request`; the first submit sends a user text message (`Answering your earlier question ...`) instead of a control response | Root cause 2: local replay card answer was forwarded as a plain user message. Fix `ab781f6`: daemon intercepts that exact extension answer text when it matches a pending `AskUserQuestion` record, converts it to a canonical `control_response`, resolves/cancels the live card; late duplicates after resolution are ignored. | 3 new tests (`replayed AskUserQuestion answer text...`, multi-question/multi-select, late ignored); full formal 128/128 and `npm test` 136/136 green; manual re-verification PASS for reload and non-reload. |
+
+## Amendment — 2026-12-30 (wrapper compatibility changes)
+
+Row 9 above records the earlier offline defaults (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`).
+Per [requirements-change-2026-12-30.md](../requirements/requirements-change-2026-12-30.md),
+that default was removed because it altered Claude Code auto-mode behavior and could not
+be overridden by the caller; only `DISABLE_TELEMETRY=1` and `DISABLE_AUTOUPDATER=1`
+remain wrapper defaults. Reattach/revive latest-env behavior, cross-cwd resume probe,
+and daemon-direct-exec fallback are recorded in
+[change-2026-12-30-wrapper-compatibility.md](change-2026-12-30-wrapper-compatibility.md).

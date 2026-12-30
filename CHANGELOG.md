@@ -41,6 +41,20 @@ All notable changes to this project are documented here. Format follows
   Dependabot for GitHub Actions, GitHub repository topics, and `SECURITY.md` aligned
   with the token-free loopback web model.
 
+### Changed
+- Wrapper no longer forces `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`;
+  `DISABLE_TELEMETRY=1` and `DISABLE_AUTOUPDATER=1` defaults remain, and explicit
+  nonessential-traffic hardening is caller-side env.
+- Reattach/revive use the latest attach environment and cwd: volatile/internal keys are
+  ignored, live env changes restart the worker via `--resume` (pending cleared as
+  `worker_exit`, in-flight turn interrupted, `/bgs` state kept), and transcript-location
+  keys (`CLAUDE_CONFIG_DIR`, `HOME`) never trigger a restart and keep recorded values.
+- Cross-cwd `--resume` verified working on baseline CLI 2.1.358 (sandboxed probe);
+  cwd policy uses the latest attach cwd.
+- With `CSB_DAEMON_AUTOSTART=0` and an unreachable daemon (pre-attach connect failure),
+  the wrapper falls back to direct CLI execution with one stderr diagnostic and no
+  daemon spawn; handshake errors still fail without fallback.
+
 ### Fixed
 - Answered prompts broadcast `control_cancel_request` to all clients, including the
   answering client, so replayed prompts clear after reload.

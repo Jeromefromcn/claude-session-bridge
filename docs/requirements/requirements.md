@@ -127,8 +127,9 @@ behavior and commands are left unchanged.
 - **History:** view conversation history consistent with the local Claude Code
   transcripts and ongoing session events, only for `/bgs`-visible sessions.
 - **Model/runtime constraints:** local Claude Code CLI/SDK only, custom router via
-  `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`; disable nonessential traffic,
-  telemetry, and auto-update where applicable; no custom `CLAUDE_CONFIG_DIR`.
+  `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`; do not enable nonessential traffic
+  by default (explicit nonessential-traffic hardening is caller-side environment),
+  telemetry and auto-update disabled by default; no custom `CLAUDE_CONFIG_DIR`.
 - **Security baseline:** loopback or Tailscale-only binding by default with no
   daemon-side token; remote access through an authenticating TLS reverse proxy (nginx)
   forwarding the external `Host`; CSRF guards (Host/Origin/JSON content-type) on
@@ -207,7 +208,15 @@ final review.
   assistant text, tool activity, and normal prompts must stream into the extension.
 - FR-1.3 The extension's existing launch flags, workspace cwd, environment (including
   custom router variables and direnv vars), and hooks must reach the worker without
-  breaking extension behavior.
+  breaking extension behavior. The wrapper must not export or default
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`; a caller-provided value passes through
+  unchanged. `DISABLE_TELEMETRY=1` and `DISABLE_AUTOUPDATER=1` remain defaults.
+- FR-1.4 With `CSB_DAEMON_AUTOSTART=0`, if the wrapper cannot connect to the daemon it
+  falls back to direct execution of the real CLI with the same args, cwd, env, stdio,
+  signals, and exit status (one stderr diagnostic; no daemon spawn). Fallback applies
+  only to pre-attach connection failure, not post-connect handshake errors; the
+  degraded session has no persistence, web UI, `/bgs`, or shared prompts and is not
+  adopted by a later daemon.
 
 ### FR-2 Daemon-owned sessions
 
@@ -243,6 +252,18 @@ final review.
 - FR-3.6 Waking the laptop and reconnecting VS Code to the remote host while a
   permission/`AskUserQuestion` request is pending must surface that request in the
   extension again.
+- FR-3.7 Revive and live reattach use the latest attach environment and cwd:
+  volatile/bridge-internal keys are ignored; a live reattach whose relevant env
+  changed unconditionally restarts the worker with `--resume <provider-session-id>`
+  using the latest attach values (clearing pending prompts as `worker_exit`,
+  interrupting an in-flight turn, preserving `/bgs` state and history, logging changed
+  key names only). Transcript-location keys (`CLAUDE_CONFIG_DIR`, `HOME`) never trigger
+  a restart and keep their recorded values on resume. The cross-cwd `--resume`
+  behavior is verified against the baseline CLI and the resulting cwd policy is
+  documented (verified working: latest cwd is used).
+- FR-3.8 Restart precondition is a non-null provider session id; if the replacement
+  `--resume` fails, the normal worker-error path reports it without silently starting
+  a fresh session.
 
 ### FR-4 Prompts and shared resolution
 
@@ -362,9 +383,12 @@ final review.
   proxy (nginx) for remote access, with no daemon-side token; CSRF guards (Origin check
   + JSON content type) on mutating API requests; least privilege (user service, no
   root); redaction; no secret persistence in repo/logs.
-- **NFR-3 Privacy/offline operation:** no telemetry, auto-update, cloud calls, or
-  Anthropic service dependencies; all model traffic goes only to the configured local
-  router via the local harness.
+- **NFR-3 Privacy/offline operation:** do not enable nonessential traffic by default
+  and have no telemetry, auto-update, cloud calls, or Anthropic service dependencies
+  (telemetry and auto-update are disabled by default; explicit
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` hardening is a caller-side environment
+  choice); all model traffic goes only to the configured local router via the local
+  harness.
 - **NFR-4 Performance:** streaming latency should remain comparable to the direct CLI
   path; per-session memory/log buffers must be bounded; concurrent session count is
   small (single-user scale).
@@ -438,11 +462,14 @@ code remains in its existing paths as existing assets for Spec 1–4.
    auth reverse proxy; mutating API requests are protected by Host/Origin/JSON
    content-type guards; the old `<state-dir>/web-token` file is obsolete and no longer
    generated (Spec 4 design §5.2, §6.1, §6.9).
-9. **Environment provisioning:** **Resolved (Spec 5, 2026-12-29):** workers inherit
-   the extension-attached wrapper environment on each attach (including direnv
-   `ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN` and wrapper offline defaults); the daemon
-   service needs only non-secret configuration and no router credentials (Spec 5 design
-   §6.1).
+9. **Environment provisioning:** **Resolved (Spec 5, 2026-12-29; amended 2026-12-30):**
+   workers inherit the extension-attached wrapper environment on each attach (including
+   direnv `ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN` and the telemetry/auto-update
+   defaults); the wrapper no longer forces `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`
+   (caller-side choice), and reattach/revive use the latest attach env per FR-3.7. The
+   daemon service needs only non-secret configuration and no router credentials
+   (Spec 5 design §6.1); see
+   [requirements-change-2026-12-30.md](requirements-change-2026-12-30.md).
 10. **Formal acceptance gate:** Is a manual real-extension UI click-through a mandatory
     gate before formal MVP implementation proceeds?
 11. **Spike retention:** **Resolved (Spec 5, 2026-12-29):** keep `spike/` in-repo as
