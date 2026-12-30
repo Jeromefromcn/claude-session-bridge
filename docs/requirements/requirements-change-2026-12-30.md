@@ -280,8 +280,9 @@ Acceptance criteria:
 ## 4. Review resolutions (2026-12-30)
 
 These resolutions reflect the 2026-12-30 discussion and are incorporated into
-the RC requirements above. The document remains a draft; design/plan approval
-gates in `CLAUDE.md` still apply before implementation.
+the RC requirements above. Design and plan were approved and implemented on
+2026-12-30 and verified in
+[change-2026-12-30-wrapper-compatibility.md](../verification/change-2026-12-30-wrapper-compatibility.md).
 
 1. **RC-1:** Remove the variable default entirely; do not add a bridge-level
    opt-in. Offline hardening is set explicitly in direnv/machine env.

@@ -104,8 +104,8 @@ To confirm worker traffic is local-only:
 - New sessions and resumed/new sessions use the attach env as before.
 - Revive after worker exit and live reattach use the latest attach env, cwd, args, and
   binary; volatile keys (`PWD`, `OLDPWD`, `SHLVL`, `_`, `DIRENV_*`, `BASH_ENV`,
-  `CLAUDE_CODE_MESSAGING_*`, `CLAUDE_CODE_SSE_PORT`, `VSCODE_*`, wrapper-internal
-  `CSB_*`) do not count as env changes.
+  `CLAUDE_CODE_MESSAGING_*`, `CLAUDE_CODE_SSE_PORT`, `VSCODE_*`, and the listed
+  wrapper-internal `CSB_*` keys) do not count as env changes.
 - On a live reattach whose relevant env changed, the daemon stops the old worker and
   starts a replacement with `--resume <provider-session-id>` before completing the
   attach. Pending control requests are cleared and resolved as `worker_exit`, an

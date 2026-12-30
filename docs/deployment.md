@@ -243,6 +243,13 @@ Policy (Option A — minimal, documented; no new persistence):
 - `~/.vscode-server/data/Machine/settings.json` is a symlink into a dotfiles repo
   (managed in `docker-gitops`). Never edit the dotfiles target permanently and never
   commit machine settings.
+- **Local direnv hygiene:** do not add a repo-local `.envrc` unless it starts with
+  `source_up`; otherwise direnv stops loading the parent `~/jerome/.envrc` (Anthropic
+  auth, `PATH`, `GH_TOKEN`) and the wrapper worker starts without credentials. To
+  remove a temporary local `.envrc`, run `direnv deny /full/path/to/.envrc` **before**
+  deleting it; never run `direnv deny .` from a directory without its own `.envrc`,
+  because it resolves to and blocks the parent `.envrc`. After cleanup verify with
+  `direnv exec . env | grep ANTHROPIC`.
 
 Temporary wrapper-setting change (backup/unlink/copy/restore):
 
