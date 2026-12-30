@@ -3,7 +3,12 @@ import net from 'node:net';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { MAX_LINE_BYTES, PROTOCOL_VERSION, parseCliArgs, parseJsonLine } from '../shared/protocol.mjs';
-import { RESUME_ACROSS_CWD, resolveResumeCwd } from '../shared/env.mjs';
+import {
+  RESUME_ACROSS_CWD,
+  diffRelevantEnv,
+  diffTranscriptEnv,
+  resolveResumeCwd,
+} from '../shared/env.mjs';
 import { Session } from './session.mjs';
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -229,6 +234,8 @@ export class Daemon {
       socket,
       session: null,
       buffer: '',
+      attaching: false,
+      pendingLines: [],
     };
     this.connections.add(conn);
     socket.setEncoding('utf8');
@@ -255,6 +262,10 @@ export class Daemon {
           return;
         }
         if (!line.trim()) continue;
+        if (conn.attaching) {
+          conn.pendingLines.push(line);
+          continue;
+        }
         this.handleConnectionLine(conn, line);
       }
       if (Buffer.byteLength(conn.buffer) > this.maxLineBytes) {
@@ -301,7 +312,21 @@ export class Daemon {
         this.send(conn, { type: 'error', message: 'connection already attached' });
         return;
       }
-      this.handleAttach(conn, message);
+      conn.attaching = true;
+      this.handleAttach(conn, message)
+        .catch((err) => {
+          this.log(`attach_error message=${JSON.stringify(String(err?.message || err))}`);
+          this.send(conn, { type: 'error', message: 'attach failed' });
+        })
+        .finally(() => {
+          conn.attaching = false;
+          const queued = conn.pendingLines;
+          conn.pendingLines = [];
+          for (const queuedLine of queued) {
+            if (conn.closing) break;
+            this.handleConnectionLine(conn, queuedLine);
+          }
+        });
       return;
     }
 
@@ -405,7 +430,7 @@ export class Daemon {
     return null;
   }
 
-  handleAttach(conn, message) {
+  async handleAttach(conn, message) {
     const validationError = this.validateAttach(message);
     if (validationError) {
       this.send(conn, { type: 'error', message: validationError });
@@ -417,39 +442,77 @@ export class Daemon {
     let session = null;
     let reason = 'new';
 
+    const finishAttach = (targetSession, targetReason) => {
+      if (conn.socket.destroyed) return;
+      conn.session = targetSession;
+      const attached = targetSession.attach(conn);
+      if (attached) {
+        this.log(`attach session=${targetSession.id} reason=${targetReason} resume=${resumeId || 'none'} cwd=${message.cwd}`);
+      } else {
+        conn.session = null;
+      }
+    };
+
     if (resumeId) {
       session = this.sessions.get(resumeId) || this.byProviderSession.get(resumeId) || null;
-      if (session && session.alive) {
-        reason = 'reattach';
-      } else if (session && !session.alive) {
-        reason = 'revive';
-        const { cwd: effectiveCwd, mismatch } = resolveResumeCwd(session.cwd, message.cwd);
-        if (mismatch && !RESUME_ACROSS_CWD) {
-          this.log(`cwd_mismatch session=${session.id} kept=${effectiveCwd}`);
-        }
-        if (!session.reviveWithResume({
-          realBinary: message.realBinary,
-          args: message.args,
-          env: message.env,
-          cwd: effectiveCwd,
-        })) {
-          this.send(conn, { type: 'error', message: 'cannot resume dead session: no provider session id' });
-          return;
-        }
-      } else {
-        reason = 'resume_new';
-        session = new Session(this, {
-          id: randomUUID(),
-          realBinary: message.realBinary,
-          args: message.args,
-          cwd: message.cwd,
-          env: message.env,
-          providerSessionId: resumeId,
+      if (session) {
+        await session.runExclusive(async () => {
+          if (session.alive) {
+            reason = 'reattach';
+            const changedKeys = diffRelevantEnv(session.env, message.env);
+            for (const key of diffTranscriptEnv(session.env, message.env)) {
+              this.log(`transcript_env_mismatch session=${session.id} name=${key}`);
+            }
+            const { cwd: effectiveCwd, mismatch } = resolveResumeCwd(session.cwd, message.cwd);
+            if (mismatch && !RESUME_ACROSS_CWD) {
+              this.log(`cwd_mismatch session=${session.id} kept=${effectiveCwd}`);
+            }
+            const cwdChanged = RESUME_ACROSS_CWD && mismatch;
+            if (changedKeys.length > 0 || cwdChanged) {
+              const restarted = await session.restartWorkerForAttach({
+                realBinary: message.realBinary,
+                args: message.args,
+                env: message.env,
+                cwd: effectiveCwd,
+              });
+              if (restarted) {
+                const shown = changedKeys.slice(0, 20).join(',');
+                const suffix = changedKeys.length > 20 ? `+${changedKeys.length - 20} more` : '';
+                this.log(`worker_restart session=${session.id} reason=${changedKeys.length > 0 ? 'env_changed' : 'cwd_changed'} changed=${shown}${suffix}`);
+              }
+            }
+          } else {
+            reason = 'revive';
+            const { cwd: effectiveCwd, mismatch } = resolveResumeCwd(session.cwd, message.cwd);
+            if (mismatch && !RESUME_ACROSS_CWD) {
+              this.log(`cwd_mismatch session=${session.id} kept=${effectiveCwd}`);
+            }
+            if (!session.reviveWithResume({
+              realBinary: message.realBinary,
+              args: message.args,
+              env: message.env,
+              cwd: effectiveCwd,
+            })) {
+              this.send(conn, { type: 'error', message: 'cannot resume dead session: no provider session id' });
+              return;
+            }
+          }
+          finishAttach(session, reason);
         });
-        this.sessions.set(session.id, session);
-        this.bindProviderSession(session, resumeId);
-        session.startWorker();
+        return;
       }
+      reason = 'resume_new';
+      session = new Session(this, {
+        id: randomUUID(),
+        realBinary: message.realBinary,
+        args: message.args,
+        cwd: message.cwd,
+        env: message.env,
+        providerSessionId: resumeId,
+      });
+      this.sessions.set(session.id, session);
+      this.bindProviderSession(session, resumeId);
+      session.startWorker();
     } else {
       session = new Session(this, {
         id: randomUUID(),
@@ -463,13 +526,7 @@ export class Daemon {
       session.startWorker();
     }
 
-    conn.session = session;
-    const attached = session.attach(conn);
-    if (attached) {
-      this.log(`attach session=${session.id} reason=${reason} resume=${resumeId || 'none'} cwd=${message.cwd}`);
-    } else {
-      conn.session = null;
-    }
+    finishAttach(session, reason);
   }
 
   async stop() {

@@ -129,6 +129,75 @@ export class Session {
     this.stdoutBuffer = '';
     this.stderrTail = '';
     this.resumeCount = 0;
+    this.restarting = false;
+    this.lockChain = Promise.resolve();
+  }
+
+  runExclusive(fn) {
+    const run = this.lockChain.then(fn, fn);
+    this.lockChain = run.then(() => {}, () => {});
+    return run;
+  }
+
+  terminateWorkerForRestart() {
+    const worker = this.worker;
+    if (!worker || !this.alive) return Promise.resolve();
+    if (worker.exitCode !== null || worker.signalCode !== null) return Promise.resolve();
+    return new Promise((resolve) => {
+      let settled = false;
+      let killTimer = null;
+      let giveUpTimer = null;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(killTimer);
+        clearTimeout(giveUpTimer);
+        resolve();
+      };
+      worker.once('exit', finish);
+      this.daemon.log(`worker_stop_requested session=${this.id} signal=SIGTERM`);
+      try {
+        worker.kill('SIGTERM');
+      } catch {
+        finish();
+        return;
+      }
+      killTimer = setTimeout(() => {
+        try {
+          if (worker.exitCode === null && worker.signalCode === null) {
+            this.daemon.log(`worker_force_kill session=${this.id} signal=SIGKILL`);
+            worker.kill('SIGKILL');
+          }
+        } catch {
+          // Ignore; giveUpTimer settles the wait.
+        }
+      }, 2000);
+      giveUpTimer = setTimeout(finish, 4000);
+    });
+  }
+
+  async restartWorkerForAttach({ realBinary, args, env, cwd }) {
+    if (!this.providerSessionId) {
+      this.daemon.log(`worker_restart_skipped session=${this.id} reason=no_provider_session_id`);
+      return false;
+    }
+    this.restarting = true;
+    try {
+      await this.terminateWorkerForRestart();
+      for (const key of diffTranscriptEnv(this.env, env)) {
+        this.daemon.log(`transcript_env_mismatch session=${this.id} name=${key}`);
+      }
+      const preservedEnv = preserveTranscriptEnv(this.env, env);
+      this.realBinary = realBinary;
+      this.cwd = cwd;
+      this.env = normalizeSpawnEnv(preservedEnv, cwd);
+      const spawnArgs = buildReviveArgs(args, this.providerSessionId);
+      this.resumeCount += 1;
+      this.startWorker(spawnArgs);
+      return true;
+    } finally {
+      this.restarting = false;
+    }
   }
 
   listActivePending() {
@@ -308,7 +377,7 @@ export class Session {
     this.initialized = false;
     this.initRequestIds.clear();
     for (const key of diffTranscriptEnv(this.env, env)) {
-      this.daemon.log(`transcript_env_mismatch session=${this.id} key=${key}`);
+      this.daemon.log(`transcript_env_mismatch session=${this.id} name=${key}`);
     }
     const preservedEnv = preserveTranscriptEnv(this.env, env);
     this.realBinary = realBinary;
@@ -642,6 +711,11 @@ export class Session {
   }
 
   handleClientControlResponse(conn, raw, frame) {
+    if (this.restarting) {
+      const requestId = frame.response?.request_id ?? 'invalid';
+      this.daemon.log(`control_response_ignored session=${this.id} request=${requestId} client=${conn?.id ?? 'unknown'} reason=restarting`);
+      return { status: 'ignored', reason: 'worker restarting' };
+    }
     const requestId = frame.response?.request_id;
     if (typeof requestId !== 'string') {
       this.daemon.log(`control_response_invalid session=${this.id} request=invalid client=${conn.id} reason=invalid control_response envelope`);

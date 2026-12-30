@@ -803,7 +803,7 @@ test('worker exit clears pending and initialized state and records workerExit', 
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'raw attach_ok');
 
@@ -947,7 +947,7 @@ test('dead session without provider id refuses revive', async (t) => {
     realBinary: fakeWorkerPath,
     args: ['--setting-sources=local'],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   const attachOk = await raw1.waitFor((message) => message.type === 'attach_ok', 5000, 'attach_ok');
   const daemonSessionId = attachOk.sessionId;
@@ -980,7 +980,7 @@ test('dead session without provider id refuses revive', async (t) => {
     realBinary: fakeWorkerPath,
     args: ['--resume', daemonSessionId],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   const errorMessage = await raw2.waitFor((message) => message.type === 'error', 5000, 'revive refused error');
   assert.match(errorMessage.message, /resume/i);
@@ -1110,7 +1110,7 @@ test('pending control request is replayed after reattach initialize response', a
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   await c2.waitFor((message) => message.type === 'attach_ok', 5000, 'attach_ok');
   await delay(150);
@@ -1235,7 +1235,7 @@ test('malformed and unknown frames pass through without corrupting streams', asy
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   await raw2.waitFor((message) => message.type === 'attach_ok', 5000, 'attach_ok');
   raw2.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-raw-9')) });
@@ -1832,7 +1832,7 @@ test('revive detaches lingering clients from a dead worker session', async (t) =
     realBinary: fakeWorkerPath,
     args: ['--setting-sources=local'],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   const attachOk1 = await raw1.waitFor((message) => message.type === 'attach_ok', 5000, 'first attach_ok');
   raw1.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-1')) });
@@ -1854,7 +1854,7 @@ test('revive detaches lingering clients from a dead worker session', async (t) =
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   const attachOk2 = await raw2.waitFor((message) => message.type === 'attach_ok', 5000, 'second attach_ok');
   assert.equal(attachOk2.sessionId, attachOk1.sessionId);
@@ -1875,7 +1875,7 @@ test('revive detaches lingering clients from a dead worker session', async (t) =
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   await waitFor(
     () => raw1.messages.filter((message) => message.type === 'attach_ok').length >= 2,
@@ -2194,7 +2194,7 @@ test('two clients attaching to a session with a pending request both get replay 
       realBinary: fakeWorkerPath,
       args: ['--resume', providerId],
       cwd: repoRoot,
-      env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+      env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
     });
     await raw.waitFor((message) => message.type === 'attach_ok', 5000, `${label} attach_ok`);
     raw.send({ type: 'client_frame', frame: JSON.stringify(initFrame(`init-raw-${label}`)) });
@@ -2317,7 +2317,7 @@ test('AskUserQuestion accepts only structured answers and first valid response w
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'raw attach_ok');
   raw.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-raw')) });
@@ -2493,7 +2493,7 @@ test('control_cancel_request clears pending, emits canceled, and ignores late re
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'raw attach_ok');
   raw.send({ type: 'client_frame', frame: JSON.stringify(initFrame('init-raw')) });
@@ -2637,7 +2637,7 @@ test('list_pending returns canonical views on attached and unattached connection
     realBinary: fakeWorkerPath,
     args: ['--resume', providerId],
     cwd: repoRoot,
-    env: { FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
+    env: { ...process.env, FAKE_STATE_FILE: stateFile, PATH: process.env.PATH },
   });
   await raw.waitFor((message) => message.type === 'attach_ok', 5000, 'raw attach_ok');
   raw.send({ type: 'list_pending', request_id: 'lp-attached', sessionId });
@@ -3364,4 +3364,284 @@ test('queued slash-command form /bgs/ is intercepted and not forwarded', async (
   });
   assert.equal(readState(stateFile).filter((entry) => entry.event === 'user_message').length, 0);
   assert.equal((await getSessionInfo(daemon, providerId)).bgsVisible, true);
+});
+
+test('live reattach with changed relevant env restarts worker with new env and resume id', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--setting-sources=local'],
+    env: { CSB_TEST_MARKER: 'secret-old-123' },
+  });
+  t.after(() => c1.kill());
+  const init1 = await initializeClient(c1, 'init-1');
+  const providerId = init1.response.response.session_state.session_id;
+  c1.send(userFrame('pid'));
+  const first = await c1.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'first pid');
+  const firstPid = Number(first.result.match(/pid=(\d+)/)[1]);
+  c1.endInput();
+  await c1.waitExit();
+
+  assert.equal((await getSessionInfo(daemon, providerId)).alive, true);
+
+  const c2 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--resume', providerId],
+    env: { CSB_TEST_MARKER: 'secret-new-456' },
+  });
+  t.after(() => c2.kill());
+  await initializeClient(c2, 'init-2');
+  c2.send(userFrame('pid'));
+  const second = await c2.waitFor((frame) => frame.type === 'result' && String(frame.result).startsWith('pid='), 5000, 'second pid');
+  const secondPid = Number(second.result.match(/pid=(\d+)/)[1]);
+  assert.notEqual(secondPid, firstPid);
+
+  const starts = readState(stateFile).filter((item) => item.event === 'start');
+  assert.equal(starts.length, 2);
+  assert.equal(starts[1].resume, providerId);
+  assert.equal(starts[1].envMarker, 'secret-new-456');
+  const log = daemon.readLog();
+  assert.match(log, /worker_restart/);
+  assert.match(log, /reason=env_changed/);
+  assert.match(log, /CSB_TEST_MARKER/);
+  assert.ok(!log.includes('secret-old-123'));
+  assert.ok(!log.includes('secret-new-456'));
+  c2.endInput();
+  await c2.waitExit();
+});
+
+test('live reattach with volatile-only env differences does not restart and keeps pending prompt', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--setting-sources=local'],
+    env: { CSB_TEST_MARKER: 'marker-same', DIRENV_DIFF: 'd1' },
+  });
+  t.after(() => c1.kill());
+  const init1 = await initializeClient(c1, 'init-1');
+  const providerId = init1.response.response.session_state.session_id;
+  c1.send(userFrame('perm please'));
+  const pendingFrame = await c1.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request?.subtype === 'can_use_tool',
+    5000,
+    'pending permission request',
+  );
+  const infoBefore = await getSessionInfo(daemon, providerId);
+  c1.endInput();
+  await c1.waitExit();
+
+  const c2 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--resume', providerId],
+    env: {
+      CSB_TEST_MARKER: 'marker-same',
+      DIRENV_DIFF: 'd2',
+      VSCODE_PID: '42',
+      CLAUDE_CODE_MESSAGING_TOKEN: 'tok',
+      PWD: '/elsewhere',
+      CLAUDE_CODE_SSE_PORT: '55',
+    },
+  });
+  t.after(() => c2.kill());
+  await initializeClient(c2, 'init-2');
+  const replayed = await c2.waitFor(
+    (frame) => frame.type === 'control_request' && frame.request_id === pendingFrame.request_id,
+    5000,
+    'replayed pending permission request',
+  );
+  assert.equal(replayed.request_id, pendingFrame.request_id);
+  const starts = readState(stateFile).filter((item) => item.event === 'start');
+  assert.equal(starts.length, 1);
+  const infoAfter = await getSessionInfo(daemon, providerId);
+  assert.equal(infoAfter.pid, infoBefore.pid);
+  assert.equal(infoAfter.pendingRequests, 1);
+  c2.endInput();
+  await c2.waitExit();
+});
+
+test('restartWorkerForAttach skips restart when provider session id is missing', async (t) => {
+  const dir = makeTempDir();
+  t.after(() => {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+  const logs = [];
+  const daemonStub = { maxLineBytes: 1024 * 1024, log: (message) => logs.push(message) };
+  const session = new Session(daemonStub, {
+    id: 's1',
+    realBinary: fakeWorkerPath,
+    args: ['--setting-sources=local'],
+    cwd: dir,
+    env: {},
+    providerSessionId: null,
+  });
+  t.after(() => session.stop());
+  session.startWorker();
+  await delay(100);
+  const pid = session.workerPid;
+  const result = await session.restartWorkerForAttach({
+    realBinary: fakeWorkerPath,
+    args: [],
+    env: { CSB_TEST_MARKER: 'x' },
+    cwd: dir,
+  });
+  assert.equal(result, false);
+  assert.equal(session.workerPid, pid);
+  assert.ok(logs.some((line) => line.includes('worker_restart_skipped') && line.includes('reason=no_provider_session_id')));
+  await session.stop();
+});
+
+test('bgsVisible is preserved across env-change restart', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--setting-sources=local'],
+    env: { CSB_TEST_MARKER: 'bgs-one' },
+  });
+  t.after(() => c1.kill());
+  const init1 = await initializeClient(c1, 'init-1');
+  const providerId = init1.response.response.session_state.session_id;
+  await sendBgsAndWait(c1, '/bgs on', 'bgs-env-1');
+  assert.equal((await getSessionInfo(daemon, providerId)).bgsVisible, true);
+  c1.endInput();
+  await c1.waitExit();
+
+  const c2 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--resume', providerId],
+    env: { CSB_TEST_MARKER: 'bgs-two' },
+  });
+  t.after(() => c2.kill());
+  await initializeClient(c2, 'init-2');
+  assert.equal((await getSessionInfo(daemon, providerId)).bgsVisible, true);
+  assert.equal(readState(stateFile).filter((item) => item.event === 'start').length, 2);
+  c2.endInput();
+  await c2.waitExit();
+});
+
+test('control response is ignored while the worker is restarting', () => {
+  const daemonStub = { maxLineBytes: 1024 * 1024, log: () => {} };
+  const session = new Session(daemonStub, {
+    id: 's1',
+    realBinary: fakeWorkerPath,
+    args: [],
+    cwd: process.cwd(),
+    env: {},
+    providerSessionId: 'p1',
+  });
+  session.pending.set('req-1', { requestId: 'req-1', resolved: false, canceled: false });
+  session.restarting = true;
+  const result = session.handleClientControlResponse(
+    { id: 'c1', socket: null },
+    '{}',
+    { type: 'control_response', response: { request_id: 'req-1' } },
+  );
+  assert.deepEqual(result, { status: 'ignored', reason: 'worker restarting' });
+  assert.equal(session.pending.get('req-1').resolved, false);
+});
+
+test('runExclusive serializes callbacks and recovers after rejection', async () => {
+  const daemonStub = { maxLineBytes: 1024 * 1024, log: () => {} };
+  const session = new Session(daemonStub, {
+    id: 's1',
+    realBinary: fakeWorkerPath,
+    args: [],
+    cwd: process.cwd(),
+    env: {},
+    providerSessionId: 'p1',
+  });
+  const order = [];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const p1 = session.runExclusive(async () => {
+    order.push('a-start');
+    await gate;
+    order.push('a-end');
+    return 'a';
+  });
+  const p2 = session.runExclusive(async () => {
+    order.push('b');
+    return 'b';
+  });
+  await delay(20);
+  assert.deepEqual(order, ['a-start']);
+  release();
+  assert.deepEqual(await Promise.all([p1, p2]), ['a', 'b']);
+  assert.deepEqual(order, ['a-start', 'a-end', 'b']);
+  await assert.rejects(session.runExclusive(async () => { throw new Error('boom'); }), /boom/);
+  assert.equal(await session.runExclusive(async () => 'ok'), 'ok');
+});
+
+test('transcript-location env changes do not trigger restart and are preserved on restart', async (t) => {
+  const daemon = await startDaemon(t);
+  const stateFile = path.join(daemon.dir, 'state.ndjson');
+  t.after(() => {
+    try { fs.rmSync(daemon.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  const c1 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--setting-sources=local'],
+    env: { CLAUDE_CONFIG_DIR: '/cfg-a', CSB_TEST_MARKER: 'same' },
+  });
+  t.after(() => c1.kill());
+  const init1 = await initializeClient(c1, 'init-1');
+  const providerId = init1.response.response.session_state.session_id;
+  c1.endInput();
+  await c1.waitExit();
+
+  const c2 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--resume', providerId],
+    env: { CLAUDE_CONFIG_DIR: '/cfg-b', CSB_TEST_MARKER: 'same' },
+  });
+  t.after(() => c2.kill());
+  await initializeClient(c2, 'init-2');
+  assert.equal(readState(stateFile).filter((item) => item.event === 'start').length, 1);
+  assert.match(daemon.readLog(), /transcript_env_mismatch/);
+  assert.match(daemon.readLog(), /name=CLAUDE_CONFIG_DIR/);
+
+  const c3 = new TestClient({
+    socketPath: daemon.socketPath,
+    stateFile,
+    args: ['--resume', providerId],
+    env: { CLAUDE_CONFIG_DIR: '/cfg-b', CSB_TEST_MARKER: 'changed' },
+  });
+  t.after(() => c3.kill());
+  await initializeClient(c3, 'init-3');
+  const starts = readState(stateFile).filter((item) => item.event === 'start');
+  assert.equal(starts.length, 2);
+  assert.equal(starts[1].envMarker, 'changed');
+  assert.equal(starts[1].envConfigDir, '/cfg-a');
+  const log = daemon.readLog();
+  assert.match(log, /worker_restart/);
+  const restartLine = log.split('\n').find((line) => line.includes('worker_restart')) || '';
+  assert.match(restartLine, /CSB_TEST_MARKER/);
+  assert.ok(!restartLine.includes('CLAUDE_CONFIG_DIR'));
+  assert.ok(!log.includes('/cfg-a'));
+  assert.ok(!log.includes('/cfg-b'));
+  c3.endInput();
+  await c3.waitExit();
 });

@@ -46,6 +46,7 @@ record('start', {
   args,
   cwd: process.cwd(),
   envHome: process.env.HOME ?? null,
+  envConfigDir: process.env.CLAUDE_CONFIG_DIR ?? null,
   envBaseUrl: process.env.ANTHROPIC_BASE_URL ?? null,
   envPwd: process.env.PWD ?? null,
   envMarker: process.env.CSB_TEST_MARKER ?? null,
